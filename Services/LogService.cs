@@ -33,6 +33,7 @@ public static class LogService
     }
 
     public static void Info(string message) => Write("INFO", message, null);
+    public static void Warning(string message) => Write("WARN", message, null);
     public static void Error(string message, Exception? exception = null) => Write("ERROR", message, exception);
 
     private static void Write(string level, string message, Exception? exception)

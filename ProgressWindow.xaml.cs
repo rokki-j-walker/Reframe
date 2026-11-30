@@ -68,6 +68,7 @@ public partial class ProgressWindow : Window
         _processor.FileCopied += file => RunOnUi(() => AddItem(CopiedBox, file));
         _processor.FileProcessed += file => RunOnUi(() => AddItem(ProcessedBox, file));
         _processor.FileError += (file, error) => RunOnUi(() => AddError(file, error));
+        _processor.AiFallback += (file, reason) => RunOnUi(() => AddAiFallback(file, reason));
         _processor.StatsChanged += stats => RunOnUi(() => UpdateStats(stats));
         _processor.Finished += (cancelled, errors, resultDir) => RunOnUi(() =>
             OnFinished(cancelled, errors, resultDir));
@@ -134,6 +135,20 @@ public partial class ProgressWindow : Window
             Content = LocalizationService.T("progress.file_error_short", ("filename", file)),
             ToolTip = error,
             Foreground = TryFindResource("AppErrorBrush") as Brush ?? Brushes.OrangeRed,
+            Padding = new Thickness(4, 2, 4, 2),
+        };
+        ErrorsBox.Items.Add(item);
+        ErrorsBox.ScrollIntoView(item);
+    }
+
+    private void AddAiFallback(string file, string reason)
+    {
+        if (ErrorsBox.Items.Count >= 2000) return;
+        var item = new ListBoxItem
+        {
+            Content = LocalizationService.T("progress.ai_fallback_short", ("filename", file)),
+            ToolTip = reason,
+            Foreground = TryFindResource("AppWarningBrush") as Brush ?? Brushes.Orange,
             Padding = new Thickness(4, 2, 4, 2),
         };
         ErrorsBox.Items.Add(item);

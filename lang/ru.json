@@ -323,5 +323,10 @@
     "assets.error.archive_missing": "Архив не найден: {path}",
     "assets.error.archive_empty": "Архив пуст: {path}",
     "assets.error.archive_corrupt": "Архив повреждён: {path}",
-    "assets.error.archive_unsafe": "Элемент архива выходит за папку назначения: {name}"
+    "assets.error.archive_unsafe": "Элемент архива выходит за папку назначения: {name}",
+    "processor.error.ai_too_large": "ИИ-апскейл пропущен: {width}x{height} при ×{scale} дал бы {mp} мегапикселей, это больше предела 200 МП. Использовано обычное изменение размера.",
+    "processor.ai_fallback_short": "ИИ не сработал ({error}); использовано обычное изменение размера.",
+    "processor.ai_fallback_file": "{filename} - ИИ не сработал, обычное изменение размера: {error}",
+    "processor.report_warnings": "Предупреждения:",
+    "progress.ai_fallback_short": "{filename} - ИИ заменён обычным изменением размера"
 }

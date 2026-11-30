@@ -21,7 +21,28 @@ public sealed class ImageProcessor
     };
 
     private const int MaxStatsEntries = 2000;
-    private const long MaxPixels = 200_000_000;
+    internal const long MaxPixels = 200_000_000;
+
+    /// <summary>
+    /// True when the AI output (input × scale²) fits into the pixel budget.
+    /// Guards against the 200 MP × 4 = 3.2 GP blow-up (REL-11).
+    /// </summary>
+    internal static bool AiOutputWithinBudget(int width, int height, int scale, long maxPixels = MaxPixels)
+    {
+        if (width <= 0 || height <= 0 || scale <= 0) return false;
+        try
+        {
+            checked
+            {
+                var projected = (long)width * scale * (long)height * scale;
+                return projected <= maxPixels;
+            }
+        }
+        catch (OverflowException)
+        {
+            return false;
+        }
+    }
 
     public string SourceDir { get; }
     public AppSettings Settings { get; }
@@ -30,6 +51,7 @@ public sealed class ImageProcessor
     public List<string> Files { get; } = new();
     public ProcessingStats Stats { get; } = new();
     public List<string> Errors { get; } = new();
+    public List<string> Warnings { get; } = new();
     public string? ErrorReportPath { get; private set; }
 
     private readonly CancellationTokenSource _cts = new();
@@ -48,6 +70,7 @@ public sealed class ImageProcessor
     public event Action<string>? FileCopied;
     public event Action<string>? FileProcessed;
     public event Action<string, string>? FileError;
+    public event Action<string, string>? AiFallback;
     public event Action<ProcessingStats>? StatsChanged;
     public event Action<bool, int, string>? Finished;
 
@@ -180,19 +203,61 @@ public sealed class ImageProcessor
 
     private void WriteErrorReport()
     {
-        if (Errors.Count == 0) return;
+        if (Errors.Count == 0 && Warnings.Count == 0) return;
 
         try
         {
+            var lines = new List<string>(Errors);
+            if (Warnings.Count > 0)
+            {
+                if (lines.Count > 0) lines.Add("");
+                lines.Add(LocalizationService.T("processor.report_warnings"));
+                lines.AddRange(Warnings);
+            }
+
             var path = Path.Combine(ResultDir,
                 $"processing-errors-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
-            File.WriteAllLines(path, Errors);
+            File.WriteAllLines(path, lines);
             ErrorReportPath = path;
             LogService.Info("Processing error report: " + path);
         }
         catch (Exception ex)
         {
             LogService.Error("Failed to write the processing error report", ex);
+        }
+    }
+
+    /// <summary>
+    /// AI was skipped or failed and the file fell back to a standard resize.
+    /// The file is not lost, but the user must learn about it (REL-11).
+    /// </summary>
+    private void RecordAiFallback(string file, string reason)
+    {
+        var line = LocalizationService.T("processor.ai_fallback_file",
+            ("filename", Path.GetFileName(file)), ("error", reason));
+        LogService.Warning(line);
+        lock (Stats)
+        {
+            if (Warnings.Count < MaxStatsEntries) Warnings.Add(line);
+        }
+        AiFallback?.Invoke(Path.GetFileName(file), reason);
+    }
+
+    /// <summary>Header-only image size, used to budget AI output before decoding.</summary>
+    private static (int Width, int Height)? TryReadImageSize(string path)
+    {
+        try
+        {
+            using var data = SKData.Create(path);
+            if (data is null) return null;
+            using var codec = SKCodec.Create(data);
+            if (codec is null) return null;
+            return (codec.Info.Width, codec.Info.Height);
+        }
+        catch (Exception ex)
+        {
+            LogService.Error($"Failed to read image header for {path}", ex);
+            return null;
         }
     }
 
@@ -350,55 +415,127 @@ public sealed class ImageProcessor
             return new ProcessResult { Status = "copied", OutputPath = outPath };
         }
 
+        string? aiFallbackReason = null;
+
         if (Settings.UseAi && upscaleNeeded)
         {
-            if (uiEnabled) CurrentProgressChanged?.Invoke(45, LocalizationService.T("processor.ai_upscale"));
+            string? aiPath = null;
 
-            var model = Settings.AiModel;
-            if (Settings.AutoStyleAnalysis)
+            var scale = Math.Max(1, Settings.AiScale);
+            if (!AiOutputWithinBudget(originalWidth, originalHeight, scale))
             {
-                if (uiEnabled) CurrentProgressChanged?.Invoke(46, LocalizationService.T("processor.analyzing_style"));
-                model = await _styleAnalyzer.ChooseModelAsync(file, Settings.AiModel, Token);
-                if (uiEnabled) CurrentProgressChanged?.Invoke(47, LocalizationService.T("processor.auto_model", ("model", model)));
+                // Budget the AI output before launching the tool: a 200 MP
+                // input at ×4 would ask for 3.2 billion pixels (REL-11).
+                var projected = (long)originalWidth * scale * (long)originalHeight * scale;
+                var megapixels = (projected / 1_000_000.0)
+                    .ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+                aiFallbackReason = LocalizationService.T("processor.error.ai_too_large",
+                    ("width", originalWidth), ("height", originalHeight),
+                    ("scale", scale), ("mp", megapixels));
             }
-
-            var aiPath = await RunAiUpscaleAsync(file, model);
-            try
+            else
             {
-                if (Token.IsCancellationRequested) return new ProcessResult { Status = "cancelled" };
-                if (uiEnabled) CurrentProgressChanged?.Invoke(75, LocalizationService.T("processor.final_resize",
-                    ("width", newWidth), ("height", newHeight)));
-
-                using var aiBitmap = SKBitmap.Decode(aiPath)
-                    ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_decode"));
-                using var resized = aiBitmap.Resize(new SKImageInfo(newWidth, newHeight),
-                    new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
-                    ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_resize"));
-
-                var format = GetOutputFormat(file);
-                var extension = GetOutputExtension(file, format);
-                var outPath = ReserveOutputPath(file, extension);
-                if (uiEnabled) CurrentProgressChanged?.Invoke(90, LocalizationService.T("processor.saving_image",
-                    ("format", format.ToUpperInvariant())));
                 try
                 {
-                    await SaveBitmapAsync(resized, outPath, format);
+                    if (uiEnabled) CurrentProgressChanged?.Invoke(45, LocalizationService.T("processor.ai_upscale"));
+
+                    var model = Settings.AiModel;
+                    if (Settings.AutoStyleAnalysis)
+                    {
+                        if (uiEnabled) CurrentProgressChanged?.Invoke(46, LocalizationService.T("processor.analyzing_style"));
+                        model = await _styleAnalyzer.ChooseModelAsync(file, Settings.AiModel, Token);
+                        if (uiEnabled) CurrentProgressChanged?.Invoke(47, LocalizationService.T("processor.auto_model", ("model", model)));
+                    }
+
+                    aiPath = await RunAiUpscaleAsync(file, model);
                 }
-                catch
+                catch (OperationCanceledException)
                 {
-                    TryDelete(outPath);
                     throw;
                 }
-                if (uiEnabled) CurrentProgressChanged?.Invoke(100, LocalizationService.T("processor.done"));
-                return new ProcessResult { Status = "processed", OutputPath = outPath };
+                catch (Exception ex)
+                {
+                    // A failed upscaler must not lose the file: fall back to
+                    // the standard resize below and tell the user.
+                    LogService.Error($"AI upscale failed for {file}; falling back to standard resize", ex);
+                    aiFallbackReason = ErrorLocalizer.MessageOrKey(ex);
+                }
             }
-            finally
+
+            if (aiPath is not null)
             {
-                TryDelete(aiPath);
+                try
+                {
+                    SKBitmap? resized = null;
+                    try
+                    {
+                        var aiSize = TryReadImageSize(aiPath);
+                        if (aiSize is { } size && (long)size.Width * size.Height > MaxPixels)
+                            throw new InvalidOperationException(LocalizationService.T("processor.error.too_large",
+                                ("width", size.Width), ("height", size.Height)));
+
+                        using var aiBitmap = SKBitmap.Decode(aiPath)
+                            ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_decode"));
+                        resized = aiBitmap.Resize(new SKImageInfo(newWidth, newHeight),
+                            new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
+                            ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_resize"));
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        resized?.Dispose();
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        resized?.Dispose();
+                        LogService.Error($"AI output unusable for {file}; falling back to standard resize", ex);
+                        aiFallbackReason = ErrorLocalizer.MessageOrKey(ex);
+                    }
+
+                    if (resized is not null)
+                    {
+                        using (resized)
+                        {
+                            if (Token.IsCancellationRequested) return new ProcessResult { Status = "cancelled" };
+                            if (uiEnabled) CurrentProgressChanged?.Invoke(75, LocalizationService.T("processor.final_resize",
+                                ("width", newWidth), ("height", newHeight)));
+
+                            var format = GetOutputFormat(file);
+                            var extension = GetOutputExtension(file, format);
+                            var outPath = ReserveOutputPath(file, extension);
+                            if (uiEnabled) CurrentProgressChanged?.Invoke(90, LocalizationService.T("processor.saving_image",
+                                ("format", format.ToUpperInvariant())));
+                            try
+                            {
+                                await SaveBitmapAsync(resized, outPath, format);
+                            }
+                            catch
+                            {
+                                TryDelete(outPath);
+                                throw;
+                            }
+                            if (uiEnabled) CurrentProgressChanged?.Invoke(100, LocalizationService.T("processor.done"));
+                            return new ProcessResult { Status = "processed", OutputPath = outPath };
+                        }
+                    }
+                }
+                finally
+                {
+                    TryDelete(aiPath);
+                }
             }
+
+            if (aiFallbackReason is not null)
+                RecordAiFallback(file, aiFallbackReason);
         }
 
-        if (uiEnabled) CurrentProgressChanged?.Invoke(55, LocalizationService.T("processor.standard_resize"));
+        if (uiEnabled)
+        {
+            var resizeStatus = aiFallbackReason is not null
+                ? LocalizationService.T("processor.ai_fallback_short", ("error", aiFallbackReason))
+                : LocalizationService.T("processor.standard_resize");
+            CurrentProgressChanged?.Invoke(55, resizeStatus);
+        }
         using var finalBitmap = decoded.Resize(new SKImageInfo(newWidth, newHeight),
             new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
             ?? throw new InvalidOperationException(LocalizationService.T("processor.error.resize"));
@@ -798,6 +935,7 @@ public sealed class ImageProcessor
                         Settings.AiGpuId = attempt.Gpu;
                         Settings.AiTileSize = attempt.Tile;
                         Settings.AiThreadConfig = attempt.Threads;
+                        PersistAiFallbackSettings();
                     }
 
                     var finalOutput = Path.Combine(Path.GetTempPath(),
@@ -826,6 +964,22 @@ public sealed class ImageProcessor
         finally
         {
             TryDeleteDirectory(tempDir);
+        }
+    }
+
+    /// <summary>
+    /// Persist working AI fallback parameters so the next run starts with
+    /// them instead of repeating the failing configuration (REL-11).
+    /// </summary>
+    private void PersistAiFallbackSettings()
+    {
+        try
+        {
+            SettingsStorage.SaveSettings(Settings, saveProcessing: true);
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to persist AI fallback parameters", ex);
         }
     }
 

@@ -323,5 +323,10 @@
     "assets.error.archive_missing": "Archive was not found: {path}",
     "assets.error.archive_empty": "Archive is empty: {path}",
     "assets.error.archive_corrupt": "Archive is corrupted: {path}",
-    "assets.error.archive_unsafe": "Archive entry escapes the destination folder: {name}"
+    "assets.error.archive_unsafe": "Archive entry escapes the destination folder: {name}",
+    "processor.error.ai_too_large": "AI upscale skipped: {width}x{height} at ×{scale} would produce {mp} megapixels, over the 200 MP limit. Standard resize is used instead.",
+    "processor.ai_fallback_short": "AI failed ({error}); standard resize is used.",
+    "processor.ai_fallback_file": "{filename} - AI failed, standard resize used: {error}",
+    "processor.report_warnings": "Warnings:",
+    "progress.ai_fallback_short": "{filename} - AI fallback to standard resize"
 }
