@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Windows;
 using WallLift.Services;
 
@@ -11,7 +12,9 @@ public partial class FirstLaunchWindow : Window
         WindowChromeHelper.Attach(this, fixedSize: true);
         var languages = LocalizationService.ListLanguages();
         LanguageCombo.ItemsSource = languages;
-        LanguageCombo.SelectedItem = languages.Count > 0 ? languages[0] : null;
+        LanguageCombo.SelectedItem =
+            languages.FirstOrDefault(x => x.Code == LocalizationService.Instance.CurrentLanguage)
+            ?? languages.FirstOrDefault();
     }
 
     public string SelectedLanguage { get; private set; } = "en";

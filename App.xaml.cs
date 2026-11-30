@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,6 +20,7 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
         LogService.Init();
         DispatcherUnhandledException += OnDispatcherUnhandledException;
@@ -35,7 +37,7 @@ public partial class App : System.Windows.Application
         {
             try
             {
-                SingleInstanceService.NotifyExistingAsync(e.Args, CancellationToken.None)
+                Task.Run(() => SingleInstanceService.NotifyExistingAsync(e.Args, CancellationToken.None))
                     .GetAwaiter().GetResult();
             }
             catch { }
@@ -44,10 +46,17 @@ public partial class App : System.Windows.Application
         }
 
         _settings = SettingsStorage.LoadSettings();
+        var firstLaunch = !File.Exists(SettingsStorage.SettingsFile);
+        if (firstLaunch)
+        {
+            var osLanguage = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+            if (string.Equals(osLanguage, "ru", StringComparison.OrdinalIgnoreCase))
+                _settings.Language = "ru";
+        }
+
         LocalizationService.Load(_settings.Language);
         ThemeManager.Apply(_settings.AppearanceMode);
 
-        var firstLaunch = !File.Exists(SettingsStorage.SettingsFile);
         if (firstLaunch)
         {
             var dialog = new FirstLaunchWindow();
@@ -65,6 +74,7 @@ public partial class App : System.Windows.Application
         var window = new MainWindow(_settings);
         MainWindow = window;
         window.Show();
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
 
         _pipeCts = new CancellationTokenSource();
         _ = SingleInstanceService.RunServerAsync(args =>
