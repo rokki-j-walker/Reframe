@@ -55,10 +55,12 @@
 
 - Настройки: `%APPDATA%\WallLift\settings.json`
 - Логи: `%APPDATA%\WallLift\logs\`
+- Отчёт об ошибках обработки: `processing-errors-<дата>.txt` в папке результата (если были ошибки)
 - AI-ассеты: `%APPDATA%\WallLift\ai\`
 
 ## Проблемы
 
 - Если AI не запускается, проверьте exe и папку `models`, затем попробуйте другую GPU.
+- Если в логе `vkAllocateMemory failed`, выберите GPU 0 и tile 128; WallLift также пробует fallback автоматически.
 - Если окно ушло за экран, удалите `window_left`/`window_top` из настроек или запустите без сохранённой позиции.
 - Если приложение не запускается, проверьте `.NET 8 Desktop Runtime` (для self-contained не требуется).

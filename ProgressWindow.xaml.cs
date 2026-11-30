@@ -153,6 +153,13 @@ public partial class ProgressWindow : Window
 
         ResultPathText.Text = LocalizationService.T("progress.result", ("path", resultDir));
         ResultPathText.ToolTip = resultDir;
+        if (!string.IsNullOrWhiteSpace(_processor.ErrorReportPath))
+        {
+            ErrorReportText.Text = LocalizationService.T("progress.error_report",
+                ("path", _processor.ErrorReportPath));
+            ErrorReportText.ToolTip = _processor.ErrorReportPath;
+            ErrorReportText.Visibility = Visibility.Visible;
+        }
 
         PauseButton.IsEnabled = false;
         PauseButton.Content = LocalizationService.T("progress.pause_button");

@@ -21,6 +21,7 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        ProcessErrorMode.SuppressDialogs();
 
         LogService.Init();
         DispatcherUnhandledException += OnDispatcherUnhandledException;

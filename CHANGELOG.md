@@ -26,6 +26,7 @@ All notable changes to WallLift are documented here.
 - Update checker reads version from assembly and streams downloads with progress.
 
 ### Fixed
+- AI on integrated GPU: `vkAllocateMemory` crash; discrete GPU/tile fallback and native error-dialog suppression.
 - Bool settings always false; lost theme/window state/unknown keys.
 - Dark theme contrast and black-on-dark tooltips.
 - Language selection only changing `Title`.

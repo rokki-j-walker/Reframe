@@ -293,5 +293,6 @@
     "app.shortcuts": "Горячие клавиши:\nCtrl+O — выбрать исходную папку\nCtrl+Enter — начать обработку\nF1 — эта справка",
     "common.threads.one": "{count} поток",
     "common.threads.few": "{count} потока",
-    "common.threads.many": "{count} потоков"
+    "common.threads.many": "{count} потоков",
+    "progress.error_report": "Отчёт об ошибках: {path}"
 }

@@ -30,6 +30,7 @@ public sealed class ImageProcessor
     public List<string> Files { get; } = new();
     public ProcessingStats Stats { get; } = new();
     public List<string> Errors { get; } = new();
+    public string? ErrorReportPath { get; private set; }
 
     private readonly CancellationTokenSource _cts = new();
     private readonly ManualResetEventSlim _pauseEvent = new(true);
@@ -164,6 +165,8 @@ public sealed class ImageProcessor
         }
         finally
         {
+            WriteErrorReport();
+
             if (Token.IsCancellationRequested)
                 StatusChanged?.Invoke(LocalizationService.T("processor.state.cancelled"));
             else if (Errors.Count > 0)
@@ -172,6 +175,24 @@ public sealed class ImageProcessor
                 StatusChanged?.Invoke(LocalizationService.T("processor.state.finished"));
 
             Finish(Token.IsCancellationRequested, Errors.Count);
+        }
+    }
+
+    private void WriteErrorReport()
+    {
+        if (Errors.Count == 0) return;
+
+        try
+        {
+            var path = Path.Combine(ResultDir,
+                $"processing-errors-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            File.WriteAllLines(path, Errors);
+            ErrorReportPath = path;
+            LogService.Info("Processing error report: " + path);
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to write the processing error report", ex);
         }
     }
 
@@ -751,79 +772,164 @@ public sealed class ImageProcessor
             }
 
             var outputFromAi = Path.Combine(tempDir, "ai_output.png");
-            var psi = new ProcessStartInfo(executable)
-            {
-                WorkingDirectory = Path.GetDirectoryName(executable) ?? tempDir,
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            psi.ArgumentList.Add("-i");
-            psi.ArgumentList.Add(inputForAi);
-            psi.ArgumentList.Add("-o");
-            psi.ArgumentList.Add(outputFromAi);
-            psi.ArgumentList.Add("-n");
-            psi.ArgumentList.Add(model);
-            psi.ArgumentList.Add("-s");
-            psi.ArgumentList.Add(Settings.AiScale.ToString());
-            psi.ArgumentList.Add("-f");
-            psi.ArgumentList.Add("png");
-            psi.ArgumentList.Add("-g");
-            psi.ArgumentList.Add(Settings.AiGpuId.ToString());
-            psi.ArgumentList.Add("-t");
-            psi.ArgumentList.Add(Settings.AiTileSize.ToString());
-            psi.ArgumentList.Add("-j");
-            psi.ArgumentList.Add(Settings.AiThreadConfig);
+            var attempts = BuildAiAttempts();
+            var stdout = "";
+            var stderr = "";
+            var commandLine = "";
 
-            using var process = Process.Start(psi)
-                ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_start"));
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(Token);
-            var stderrTask = process.StandardError.ReadToEndAsync(Token);
-
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
-            timeout.CancelAfter(TimeSpan.FromMinutes(10));
-            try
+            foreach (var attempt in attempts)
             {
-                await process.WaitForExitAsync(timeout.Token);
+                Token.ThrowIfCancellationRequested();
+                TryDelete(outputFromAi);
+
+                var result = await TryRunAiProcessAsync(executable, inputForAi, outputFromAi,
+                    model, attempt.Gpu, attempt.Tile, attempt.Threads);
+                stdout = result.Stdout;
+                stderr = result.Stderr;
+                commandLine = result.Command;
+
+                if (result.Ok)
+                {
+                    if (attempt.Gpu != Settings.AiGpuId ||
+                        attempt.Tile != Settings.AiTileSize ||
+                        attempt.Threads != Settings.AiThreadConfig)
+                    {
+                        LogService.Info($"AI fallback: gpu={attempt.Gpu}, tile={attempt.Tile}, threads={attempt.Threads}");
+                        Settings.AiGpuId = attempt.Gpu;
+                        Settings.AiTileSize = attempt.Tile;
+                        Settings.AiThreadConfig = attempt.Threads;
+                    }
+
+                    var finalOutput = Path.Combine(Path.GetTempPath(),
+                        "walllift_ai_result_" + Guid.NewGuid().ToString("N") + ".png");
+                    File.Copy(outputFromAi, finalOutput, true);
+
+                    if (Settings.AiCooldownSeconds > 0)
+                        await Task.Delay(TimeSpan.FromSeconds(Settings.AiCooldownSeconds), Token);
+
+                    return finalOutput;
+                }
+
+                if (!IsGpuRelatedError(stdout + "\n" + stderr))
+                    break;
             }
-            catch (OperationCanceledException)
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                throw;
-            }
 
-            var stdout = await stdoutTask;
-            var stderr = await stderrTask;
-            if (Token.IsCancellationRequested)
-                throw new OperationCanceledException(Token);
-
-            var commandLine = executable + " " + string.Join(" ", psi.ArgumentList.Select(Quote));
-            if (process.ExitCode != 0)
+            if (!File.Exists(outputFromAi) || new FileInfo(outputFromAi).Length == 0)
             {
                 throw new InvalidOperationException(LocalizationService.T("processor.realesrgan_failed",
                     ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr)));
             }
-            if (!File.Exists(outputFromAi) || new FileInfo(outputFromAi).Length == 0)
-            {
-                throw new InvalidOperationException(LocalizationService.T("processor.realesrgan_no_output",
-                    ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr)));
-            }
 
-            var finalOutput = Path.Combine(Path.GetTempPath(),
-                "walllift_ai_result_" + Guid.NewGuid().ToString("N") + ".png");
-            File.Copy(outputFromAi, finalOutput, true);
-
-            if (Settings.AiCooldownSeconds > 0)
-                await Task.Delay(TimeSpan.FromSeconds(Settings.AiCooldownSeconds), Token);
-
-            return finalOutput;
+            throw new InvalidOperationException(LocalizationService.T("processor.realesrgan_no_output",
+                ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr)));
         }
         finally
         {
             TryDeleteDirectory(tempDir);
         }
     }
+
+    private List<AiAttempt> BuildAiAttempts()
+    {
+        var attempts = new List<AiAttempt>();
+        void Add(int gpu, int tile, string threads)
+        {
+            if (!attempts.Any(a => a.Gpu == gpu && a.Tile == tile && a.Threads == threads))
+                attempts.Add(new AiAttempt(gpu, tile, threads));
+        }
+
+        var gpus = GpuService.GetOptions();
+        var selected = GpuService.Resolve(Settings.AiGpuId);
+        var preferred = gpus.FirstOrDefault(g => !g.IsIntegrated);
+
+        if (selected.IsIntegrated && preferred is not null && preferred.Index != selected.Index)
+        {
+            // Integrated GPUs often fail with vkAllocateMemory; start with the
+            // discrete adapter and a conservative tile.
+            Add(preferred.Index, Math.Min(Settings.AiTileSize, 128), "1:1:1");
+            Add(preferred.Index, 64, "1:1:1");
+            Add(selected.Index, Math.Min(Settings.AiTileSize, 64), "1:1:1");
+            return attempts;
+        }
+
+        Add(Settings.AiGpuId, Settings.AiTileSize, Settings.AiThreadConfig);
+        if (Settings.AiGpuId != 0)
+        {
+            Add(0, Math.Min(Settings.AiTileSize, 128), "1:1:1");
+            Add(0, 64, "1:1:1");
+        }
+        Add(Settings.AiGpuId, Math.Min(Settings.AiTileSize, 128), "1:1:1");
+        Add(Settings.AiGpuId, 64, "1:1:1");
+        return attempts;
+    }
+
+    private static bool IsGpuRelatedError(string text)
+    {
+        return text.Contains("vkAllocateMemory", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("vulkan", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("out of memory", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("gpu", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<(bool Ok, string Stdout, string Stderr, string Command)> TryRunAiProcessAsync(
+        string executable, string inputForAi, string outputFromAi, string model,
+        int gpuId, int tileSize, string threads)
+    {
+        var psi = new ProcessStartInfo(executable)
+        {
+            WorkingDirectory = Path.GetDirectoryName(executable) ?? Path.GetTempPath(),
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add("-i");
+        psi.ArgumentList.Add(inputForAi);
+        psi.ArgumentList.Add("-o");
+        psi.ArgumentList.Add(outputFromAi);
+        psi.ArgumentList.Add("-n");
+        psi.ArgumentList.Add(model);
+        psi.ArgumentList.Add("-s");
+        psi.ArgumentList.Add(Settings.AiScale.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add("-f");
+        psi.ArgumentList.Add("png");
+        psi.ArgumentList.Add("-g");
+        psi.ArgumentList.Add(gpuId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add("-t");
+        psi.ArgumentList.Add(tileSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add("-j");
+        psi.ArgumentList.Add(threads);
+
+        var commandLine = executable + " " + string.Join(" ", psi.ArgumentList.Select(Quote));
+        ProcessErrorMode.SuppressDialogs();
+        using var process = Process.Start(psi)
+            ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_start"));
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(Token);
+        var stderrTask = process.StandardError.ReadToEndAsync(Token);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            throw;
+        }
+
+        var stdout = await stdoutTask;
+        var stderr = await stderrTask;
+        if (Token.IsCancellationRequested)
+            throw new OperationCanceledException(Token);
+
+        var ok = process.ExitCode == 0 && File.Exists(outputFromAi) &&
+                 new FileInfo(outputFromAi).Length > 0;
+        return (ok, stdout, stderr, commandLine);
+    }
+
+    private readonly record struct AiAttempt(int Gpu, int Tile, string Threads);
 
     private static string Quote(string value) => value.Contains(' ') ? "\"" + value + "\"" : value;
 

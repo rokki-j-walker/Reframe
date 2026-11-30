@@ -127,6 +127,9 @@
             <StackPanel Grid.Row="3" VerticalAlignment="Bottom">
                 <TextBlock x:Name="ResultPathText" Style="{StaticResource HintText}"
                            TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                <TextBlock x:Name="ErrorReportText" Style="{StaticResource HintText}"
+                           TextTrimming="CharacterEllipsis" Visibility="Collapsed" Margin="0,2,0,0"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
             </StackPanel>
 
             <Grid Grid.Row="4" Margin="0,8,0,0">

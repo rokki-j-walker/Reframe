@@ -293,5 +293,6 @@
     "app.shortcuts": "Shortcuts:\nCtrl+O — choose source folder\nCtrl+Enter — start processing\nF1 — this help",
     "common.threads.one": "{count} thread",
     "common.threads.few": "{count} threads",
-    "common.threads.many": "{count} threads"
+    "common.threads.many": "{count} threads",
+    "progress.error_report": "Error report: {path}"
 }
