@@ -98,6 +98,23 @@ public sealed class ImageProcessor
             {
                 try { File.Delete(file); } catch { }
             }
+
+            // A crash before the atomic move used to leave the zero-byte
+            // reservation placeholder behind, and the next run then picked
+            // "name_1" because the empty file existed (REL-12).
+            foreach (var file in Directory.EnumerateFiles(ResultDir, "*", SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    if (SupportedExtensions.Contains(Path.GetExtension(file)) &&
+                        new FileInfo(file).Length == 0)
+                    {
+                        File.Delete(file);
+                        LogService.Warning("Removed empty placeholder left by a previous run: " + file);
+                    }
+                }
+                catch { }
+            }
         }
         catch (Exception ex)
         {
@@ -617,18 +634,9 @@ public sealed class ImageProcessor
                 counter++;
             }
 
-            // Reserve the name for this run. The file is replaced atomically
-            // when the image has been encoded.
-            try
-            {
-                using var _ = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            }
-            catch (IOException)
-            {
-                // Extremely unlikely race; fall back to a unique name.
-                candidate = Path.Combine(ResultDir, $"{baseName}_{Guid.NewGuid():N}{extension}");
-                using var _ = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            }
+            // Reserve the name in memory only: creating a zero-byte file here
+            // used to survive a crash and force "_1" names on the next run
+            // (REL-12). The output is written to ".tmp-*" and moved in.
             return candidate;
         }
     }

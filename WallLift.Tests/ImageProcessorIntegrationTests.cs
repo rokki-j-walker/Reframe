@@ -188,6 +188,50 @@ public class ImageProcessorIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task EmptyPlaceholderFromCrash_IsRemovedAndDoesNotForceUnderscoreName()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            var source = Path.Combine(root, "source");
+            Directory.CreateDirectory(source);
+            WritePng(Path.Combine(source, "image.png"), 64, 48);
+
+            var outDir = Path.Combine(root, "out");
+            Directory.CreateDirectory(outDir);
+            // Simulate a crash before the atomic move: a zero-byte output.
+            File.WriteAllBytes(Path.Combine(outDir, "image.png"), Array.Empty<byte>());
+            File.WriteAllBytes(Path.Combine(outDir, "image.jpg.tmp-deadbeef"), new byte[] { 1 });
+
+            var settings = new AppSettings
+            {
+                MinWidth = 128,
+                MinHeight = 96,
+                OutputFormat = "png",
+                OutputFolderName = "out",
+                OutputBaseDir = root,
+                KeepOriginalIfNoResize = false,
+                OverwriteFiles = false,
+                UseThreads = false,
+            };
+
+            var processor = new ImageProcessor(source, settings);
+            await processor.RunAsync();
+
+            var output = Path.Combine(outDir, "image.png");
+            Assert.True(File.Exists(output));
+            Assert.True(new FileInfo(output).Length > 0, "output must not be empty");
+            // The stale name must be reused, not "image_1.png".
+            Assert.False(File.Exists(Path.Combine(outDir, "image_1.png")));
+            Assert.Empty(Directory.GetFiles(outDir, "*.tmp-*"));
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
     private static string CreateTempDir()
     {
         var path = Path.Combine(Path.GetTempPath(), "walllift_test_" + Guid.NewGuid().ToString("N"));
