@@ -1,0 +1,180 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace WallLift.Services;
+
+public class UpdateInfo
+{
+    public string Version { get; set; } = "";
+    public string Tag { get; set; } = "";
+    public string DownloadUrl { get; set; } = "";
+    public long Size { get; set; }
+    public string ReleaseNotes { get; set; } = "";
+    public string? ExpectedSha256 { get; set; }
+}
+
+public static class UpdateChecker
+{
+    private const string ApiUrl = "https://api.github.com/repos/rokki-j-walker/WallLift/releases/latest";
+
+    private static readonly HttpClient Http = CreateClient();
+
+    public static string CurrentVersion { get; } = GetCurrentVersion();
+
+    private static HttpClient CreateClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("WallLift");
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        return client;
+    }
+
+    private static string GetCurrentVersion()
+    {
+        var assembly = Assembly.GetExecutingAssembly();
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational))
+        {
+            var plus = informational.IndexOf('+');
+            if (plus >= 0) informational = informational[..plus];
+            if (!string.IsNullOrWhiteSpace(informational)) return informational.Trim();
+        }
+
+        var version = assembly.GetName().Version;
+        return version is null ? "0.0.0" : $"{version.Major}.{version.Minor}.{version.Build}";
+    }
+
+    public static async Task<UpdateInfo?> FetchLatestAsync(CancellationToken token = default)
+    {
+        using var response = await Http.GetAsync(ApiUrl, HttpCompletionOption.ResponseHeadersRead, token);
+        response.EnsureSuccessStatusCode();
+        var json = await response.Content.ReadAsStringAsync(token);
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (!root.TryGetProperty("tag_name", out var tagElement)) return null;
+        var tag = tagElement.GetString() ?? "";
+        if (string.IsNullOrWhiteSpace(tag)) return null;
+        if (!IsNewer(tag, CurrentVersion)) return null;
+
+        var info = new UpdateInfo
+        {
+            Tag = tag,
+            Version = tag.TrimStart('v', 'V'),
+            ReleaseNotes = root.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "",
+        };
+
+        var hashMatch = Regex.Match(info.ReleaseNotes,
+            @"(?i)\bsha256\b\s*[:=]?\s*([a-f0-9]{64})");
+        if (hashMatch.Success) info.ExpectedSha256 = hashMatch.Groups[1].Value.ToLowerInvariant();
+
+        if (root.TryGetProperty("assets", out var assets))
+        {
+            foreach (var asset in assets.EnumerateArray())
+            {
+                var name = asset.TryGetProperty("name", out var nameElement)
+                    ? nameElement.GetString() ?? ""
+                    : "";
+                if (!name.EndsWith("setup-windows-x64.exe", StringComparison.OrdinalIgnoreCase)) continue;
+
+                info.DownloadUrl = asset.TryGetProperty("browser_download_url", out var urlElement)
+                    ? urlElement.GetString() ?? ""
+                    : "";
+                if (asset.TryGetProperty("size", out var sizeElement) &&
+                    sizeElement.TryGetInt64(out var size)) info.Size = size;
+                break;
+            }
+        }
+
+        return info;
+    }
+
+    public static async Task DownloadInstallerAsync(
+        UpdateInfo info,
+        string destinationPath,
+        IProgress<double>? progress,
+        CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(info.DownloadUrl))
+            throw new InvalidOperationException("The release does not contain a Windows installer.");
+
+        Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+        var partPath = destinationPath + ".part";
+        try
+        {
+            using var response = await Http.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, token);
+            response.EnsureSuccessStatusCode();
+
+            var total = response.Content.Headers.ContentLength ?? info.Size;
+            long done = 0;
+
+            await using (var input = await response.Content.ReadAsStreamAsync(token))
+            await using (var output = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None,
+                             256 * 1024, FileOptions.Asynchronous))
+            {
+                var buffer = new byte[256 * 1024];
+                int read;
+                while ((read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), token)) > 0)
+                {
+                    await output.WriteAsync(buffer.AsMemory(0, read), token);
+                    done += read;
+                    if (total > 0) progress?.Report(done * 100.0 / total);
+                }
+            }
+
+            if (done <= 0) throw new IOException("Downloaded installer is empty.");
+            if (total > 0 && done != total)
+                throw new IOException($"Incomplete download: expected {total} bytes, got {done} bytes.");
+
+            File.Move(partPath, destinationPath, true);
+        }
+        finally
+        {
+            try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+        }
+    }
+
+    public static bool IsNewer(string candidate, string current)    {
+        var next = ParseVersion(candidate);
+        var existing = ParseVersion(current);
+        var length = Math.Max(next.Numbers.Length, existing.Numbers.Length);
+        for (var i = 0; i < length; i++)
+        {
+            var a = i < next.Numbers.Length ? next.Numbers[i] : 0;
+            var b = i < existing.Numbers.Length ? existing.Numbers[i] : 0;
+            if (a != b) return a > b;
+        }
+
+        if (string.IsNullOrEmpty(next.PreRelease) && !string.IsNullOrEmpty(existing.PreRelease)) return true;
+        if (!string.IsNullOrEmpty(next.PreRelease) && string.IsNullOrEmpty(existing.PreRelease)) return false;
+        if (string.IsNullOrEmpty(next.PreRelease) && string.IsNullOrEmpty(existing.PreRelease)) return false;
+        return string.Compare(next.PreRelease, existing.PreRelease, StringComparison.OrdinalIgnoreCase) > 0;
+    }
+
+    public static string ComputeSha256(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+    }
+
+    private static (int[] Numbers, string PreRelease) ParseVersion(string value)
+    {
+        value = (value ?? "").Trim().TrimStart('v', 'V');
+        var plus = value.IndexOf('+');
+        if (plus >= 0) value = value[..plus];
+        var dash = value.IndexOf('-');
+        var preRelease = dash >= 0 ? value[(dash + 1)..] : "";
+        var core = dash >= 0 ? value[..dash] : value;
+        var numbers = core.Split('.')
+            .Select(part => int.TryParse(part, out var number) ? number : 0)
+            .ToArray();
+        return (numbers, preRelease);
+    }
+}

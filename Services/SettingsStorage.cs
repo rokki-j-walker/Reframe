@@ -1,0 +1,339 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using WallLift.Models;
+
+namespace WallLift.Services;
+
+/// <summary>
+/// Reads and writes settings.json. The file is shared with the old Python
+/// version, therefore the JSON keys stay snake_case and unknown keys are
+/// preserved on every save.
+/// </summary>
+public static class SettingsStorage
+{
+    private const int CurrentSchemaVersion = 2;
+    private static readonly object Sync = new();
+
+    public static string SettingsDir
+    {
+        get
+        {
+            var appdata = Environment.GetEnvironmentVariable("APPDATA");
+            var dir = string.IsNullOrEmpty(appdata)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".WallLift")
+                : Path.Combine(appdata, "WallLift");
+            var oldDir = string.IsNullOrEmpty(appdata)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ImageSizer")
+                : Path.Combine(appdata, "ImageSizer");
+
+            // Migrate from the old application name once.
+            if (Directory.Exists(oldDir) && !Directory.Exists(dir))
+            {
+                try { Directory.Move(oldDir, dir); }
+                catch { }
+            }
+            else if (Directory.Exists(oldDir) && Directory.Exists(dir))
+            {
+                var oldFile = Path.Combine(oldDir, "settings.json");
+                var newFile = Path.Combine(dir, "settings.json");
+                if (File.Exists(oldFile) && !File.Exists(newFile))
+                {
+                    try { File.Copy(oldFile, newFile); } catch { }
+                }
+            }
+
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+    }
+
+    public static string SettingsFile => Path.Combine(SettingsDir, "settings.json");
+    public static string BackupFile => SettingsFile + ".bak";
+
+    public static AppSettings LoadSettings()
+    {
+        var root = LoadObject();
+        var s = new AppSettings
+        {
+            SchemaVersion = GetInt(root, "schema_version", CurrentSchemaVersion),
+            LastFolder = GetString(root, "last_folder", ""),
+            MinWidth = GetInt(root, "min_width", 2560),
+            MinHeight = GetInt(root, "min_height", 1080),
+            JpegQuality = GetInt(root, "jpeg_quality", 100),
+            OutputFormat = GetString(root, "output_format", "jpg"),
+            OutputFolderName = GetString(root, "output_folder_name", "WallLift_result"),
+            OutputBaseDir = GetStringOrNull(root, "output_base_dir"),
+            UseAi = GetString(root, "process_mode", "threads") == "ai",
+            UseThreads = GetString(root, "process_mode", "threads") != "normal",
+            MaxWorkers = GetInt(root, "max_workers", 4),
+            KeepOriginalIfNoResize = GetBool(root, "keep_original_if_no_resize", true),
+            OverwriteFiles = GetBool(root, "overwrite_files", false),
+            AdvancedMonitoring = GetBool(root, "advanced_monitoring", true),
+            SaveSettings = GetBool(root, "save_settings", true),
+            Language = GetString(root, "language", "en"),
+            AiModel = GetString(root, "ai_model", "realesrgan-x4plus"),
+            AutoStyleAnalysis = GetBool(root, "auto_style_analysis", false),
+            AiScale = GetInt(root, "ai_scale", 4),
+            AiGpuId = GetInt(root, "ai_gpu_id", 0),
+            AiTileSize = GetInt(root, "ai_tile_size", 128),
+            AiThreadConfig = GetString(root, "ai_thread_config", "1:1:1"),
+            AiCooldownSeconds = GetDouble(root, "ai_cooldown_seconds", 0.5),
+            AiExePath = GetString(root, "ai_exe_path", ""),
+            AppearanceMode = GetString(root, "appearance_mode", "System"),
+            SourceMode = GetString(root, "source_mode", "folder"),
+            SizePresetId = GetString(root, "size_preset_id", "wfhd"),
+            WindowMaximized = GetBool(root, "window_maximized", false),
+            WindowLeft = GetDouble(root, "window_left", double.NaN),
+            WindowTop = GetDouble(root, "window_top", double.NaN),
+            WindowWidth = GetDouble(root, "window_width", 920),
+            WindowHeight = GetDouble(root, "window_height", 580),
+        };
+
+        // Validated defaults for values that can come from older/hand-edited files.
+        if (s.MinWidth <= 0) s.MinWidth = 2560;
+        if (s.MinHeight <= 0) s.MinHeight = 1080;
+        if (s.JpegQuality < 1 || s.JpegQuality > 100) s.JpegQuality = 100;
+        if (s.MaxWorkers < 1) s.MaxWorkers = 1;
+        if (s.MaxWorkers > 64) s.MaxWorkers = 64;
+        if (s.AiScale is < 2 or > 4) s.AiScale = 4;
+        if (s.AiGpuId < 0) s.AiGpuId = 0;
+        if (s.AiTileSize < 0) s.AiTileSize = 128;
+        if (s.AiCooldownSeconds < 0) s.AiCooldownSeconds = 0;
+        if (s.WindowWidth is < 640 or > 10000) s.WindowWidth = 920;
+        if (s.WindowHeight is < 480 or > 10000) s.WindowHeight = 580;
+        s.OutputFormat = NormalizeFormat(s.OutputFormat);
+        if (string.IsNullOrWhiteSpace(s.OutputFolderName)) s.OutputFolderName = "WallLift_result";
+        if (s.AppearanceMode is not ("System" or "Light" or "Dark")) s.AppearanceMode = "System";
+        if (s.SourceMode is not ("folder" or "files")) s.SourceMode = "folder";
+
+        return s;
+    }
+
+    /// <summary>
+    /// Merge-save. Processing keys are only written when <paramref name="saveProcessing"/>
+    /// is true so program settings (language, theme, window) are never lost.
+    /// </summary>
+    public static void SaveSettings(AppSettings s, bool saveProcessing = true)
+    {
+        lock (Sync)
+        {
+            var root = LoadObject();
+            root["schema_version"] = CurrentSchemaVersion;
+
+            // Program settings are always persisted.
+            root["language"] = s.Language;
+            root["appearance_mode"] = s.AppearanceMode;
+            root["source_mode"] = s.SourceMode;
+            root["size_preset_id"] = s.SizePresetId;
+            root["last_folder"] = s.LastFolder;
+            root["window_maximized"] = s.WindowMaximized;
+            root["window_left"] = double.IsFinite(s.WindowLeft) ? s.WindowLeft : null;
+            root["window_top"] = double.IsFinite(s.WindowTop) ? s.WindowTop : null;
+            root["window_width"] = s.WindowWidth;
+            root["window_height"] = s.WindowHeight;
+
+            if (saveProcessing)
+            {
+                root["min_width"] = s.MinWidth;
+                root["min_height"] = s.MinHeight;
+                root["jpeg_quality"] = s.JpegQuality;
+                root["output_format"] = s.OutputFormat;
+                root["output_folder_name"] = s.OutputFolderName;
+                root["process_mode"] = s.UseAi ? "ai" : (s.UseThreads ? "threads" : "normal");
+                root["max_workers"] = s.MaxWorkers;
+                root["keep_original_if_no_resize"] = s.KeepOriginalIfNoResize;
+                root["overwrite_files"] = s.OverwriteFiles;
+                root["advanced_monitoring"] = s.AdvancedMonitoring;
+                root["save_settings"] = s.SaveSettings;
+                root["ai_model"] = s.AiModel;
+                root["auto_style_analysis"] = s.AutoStyleAnalysis;
+                root["ai_scale"] = s.AiScale;
+                root["ai_gpu_id"] = s.AiGpuId;
+                root["ai_tile_size"] = s.AiTileSize;
+                root["ai_thread_config"] = s.AiThreadConfig;
+                root["ai_cooldown_seconds"] = s.AiCooldownSeconds;
+                root["ai_exe_path"] = s.AiExePath;
+            }
+
+            // Keep an explicitly chosen per-run output base out of the file.
+            root.Remove("output_base_dir");
+            WriteAtomic(root);
+        }
+    }
+
+    public static void SetValue(string key, object? value)
+    {
+        lock (Sync)
+        {
+            var root = LoadObject();
+            root[key] = ToNode(value);
+            WriteAtomic(root);
+        }
+    }
+
+    public static JsonObject LoadObject()
+    {
+        lock (Sync)
+        {
+            try
+            {
+                if (!File.Exists(SettingsFile)) return new JsonObject();
+                var json = File.ReadAllText(SettingsFile);
+                if (string.IsNullOrWhiteSpace(json)) return new JsonObject();
+                return JsonNode.Parse(json) as JsonObject ?? new JsonObject();
+            }
+            catch (Exception ex)
+            {
+                LogService.Error("Failed to read settings.json", ex);
+                try
+                {
+                    var corrupt = SettingsFile + ".corrupt-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+                    File.Copy(SettingsFile, corrupt, true);
+                }
+                catch { }
+                return new JsonObject();
+            }
+        }
+    }
+
+    private static void WriteAtomic(JsonObject root)
+    {
+        var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        var tmp = SettingsFile + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(SettingsDir);
+            File.WriteAllText(tmp, json);
+            if (File.Exists(SettingsFile))
+            {
+                try
+                {
+                    File.Replace(tmp, SettingsFile, BackupFile, true);
+                }
+                catch
+                {
+                    File.Copy(tmp, SettingsFile, true);
+                    File.Delete(tmp);
+                }
+            }
+            else
+            {
+                File.Move(tmp, SettingsFile);
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to save settings.json", ex);
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            throw;
+        }
+    }
+
+    private static JsonNode? ToNode(object? value) => value switch
+    {
+        null => null,
+        bool b => JsonValue.Create(b),
+        int i => JsonValue.Create(i),
+        long l => JsonValue.Create(l),
+        double d => JsonValue.Create(d),
+        float f => JsonValue.Create((double)f),
+        string s => JsonValue.Create(s),
+        _ => JsonSerializer.SerializeToNode(value),
+    };
+
+    private static bool GetBool(JsonObject root, string key, bool fallback)
+    {
+        if (!root.TryGetPropertyValue(key, out var node) || node is null) return fallback;
+        try
+        {
+            if (node is JsonValue value)
+            {
+                if (value.TryGetValue<bool>(out var b)) return b;
+                if (value.TryGetValue<string>(out var s))
+                {
+                    if (bool.TryParse(s, out var parsed)) return parsed;
+                    if (s == "1") return true;
+                    if (s == "0") return false;
+                }
+                if (value.TryGetValue<int>(out var i)) return i != 0;
+            }
+        }
+        catch { }
+        return fallback;
+    }
+
+    private static int GetInt(JsonObject root, string key, int fallback)
+    {
+        if (!root.TryGetPropertyValue(key, out var node) || node is null) return fallback;
+        try
+        {
+            if (node is JsonValue value)
+            {
+                if (value.TryGetValue<int>(out var i)) return i;
+                if (value.TryGetValue<long>(out var l)) return (int)Math.Clamp(l, int.MinValue, int.MaxValue);
+                if (value.TryGetValue<double>(out var d)) return (int)Math.Round(d);
+                if (value.TryGetValue<string>(out var s) &&
+                    int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)) return parsed;
+            }
+        }
+        catch { }
+        return fallback;
+    }
+
+    private static double GetDouble(JsonObject root, string key, double fallback)
+    {
+        if (!root.TryGetPropertyValue(key, out var node) || node is null) return fallback;
+        try
+        {
+            if (node is JsonValue value)
+            {
+                if (value.TryGetValue<double>(out var d)) return d;
+                if (value.TryGetValue<int>(out var i)) return i;
+                if (value.TryGetValue<string>(out var s) &&
+                    double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)) return parsed;
+            }
+        }
+        catch { }
+        return fallback;
+    }
+
+    private static string GetString(JsonObject root, string key, string fallback)
+        => GetStringOrNull(root, key) ?? fallback;
+
+    private static string? GetStringOrNull(JsonObject root, string key)
+    {
+        if (!root.TryGetPropertyValue(key, out var node) || node is null) return null;
+        try
+        {
+            if (node is JsonValue value)
+            {
+                if (value.TryGetValue<string>(out var s)) return s;
+                return value.ToJsonString().Trim('"');
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static string NormalizeFormat(string? value)
+    {
+        var format = (value ?? "jpg").Trim().ToLowerInvariant();
+        return format switch
+        {
+            "jpeg" => "jpg",
+            "tif" => "tiff",
+            "keep" or "jpg" or "png" or "webp" or "bmp" or "tiff" => format,
+            _ => "jpg",
+        };
+    }
+
+    public static void OpenFolder()
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(SettingsDir) { UseShellExecute = true }); }
+        catch (Exception ex) { LogService.Error("Failed to open settings folder", ex); }
+    }
+}

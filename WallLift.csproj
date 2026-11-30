@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>Assets\walllift.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+
+    <Version>0.3.0</Version>
+    <AssemblyVersion>0.3.0.0</AssemblyVersion>
+    <FileVersion>0.3.0.0</FileVersion>
+    <InformationalVersion>0.3.0</InformationalVersion>
+    <Company>WallLift</Company>
+    <Product>WallLift</Product>
+    <Description>WallLift — prepare wallpapers and batch-process images.</Description>
+    <Copyright>Copyright © WallLift</Copyright>
+    <RepositoryUrl>https://github.com/rokki-j-walker/WallLift</RepositoryUrl>
+
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest</AnalysisLevel>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MaterialDesignThemes" Version="5.4.0" />
+    <PackageReference Include="SkiaSharp" Version="4.154.0" />
+    <PackageReference Include="System.Management" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Remove="Assets\walllift.ico" />
+    <Resource Include="Assets\walllift.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="WallLift.Tests\**" />
+    <None Remove="WallLift.Tests\**" />
+    <Page Remove="WallLift.Tests\**" />
+    <ApplicationDefinition Remove="WallLift.Tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="lang\*.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="Themes\*.xaml">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <Target Name="RemovePublishPdbs" AfterTargets="Publish">
+    <ItemGroup>
+      <PublishedPdb Include="$(PublishDir)**\*.pdb" />
+    </ItemGroup>
+    <Delete Files="@(PublishedPdb)" />
+  </Target>
+
+</Project>

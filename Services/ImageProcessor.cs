@@ -1,0 +1,844 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using SkiaSharp;
+using WallLift.Models;
+
+namespace WallLift.Services;
+
+public sealed class ImageProcessor
+{
+    public static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff",
+    };
+
+    private const int MaxStatsEntries = 2000;
+    private const long MaxPixels = 200_000_000;
+
+    public string SourceDir { get; }
+    public AppSettings Settings { get; }
+    public List<string> SelectedFiles { get; }
+    public string ResultDir { get; }
+    public List<string> Files { get; } = new();
+    public ProcessingStats Stats { get; } = new();
+    public List<string> Errors { get; } = new();
+
+    private readonly CancellationTokenSource _cts = new();
+    private readonly ManualResetEventSlim _pauseEvent = new(true);
+    private readonly object _outputLock = new();
+    private readonly HashSet<string> _reservedOutputs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly StyleAnalyzer _styleAnalyzer = new();
+
+    public CancellationToken Token => _cts.Token;
+    public bool IsPaused => !_pauseEvent.IsSet;
+
+    public event Action<string>? StatusChanged;
+    public event Action<int, int, int>? TotalProgressChanged;
+    public event Action<int, string>? CurrentProgressChanged;
+    public event Action<string>? FileStarted;
+    public event Action<string>? FileCopied;
+    public event Action<string>? FileProcessed;
+    public event Action<string, string>? FileError;
+    public event Action<ProcessingStats>? StatsChanged;
+    public event Action<bool, int, string>? Finished;
+
+    public ImageProcessor(string sourceDir, AppSettings settings, IEnumerable<string>? selectedFiles = null)
+    {
+        SourceDir = Path.GetFullPath(sourceDir);
+        Settings = settings;
+        SelectedFiles = selectedFiles?.ToList() ?? new List<string>();
+        ResultDir = GetResultDir();
+
+        if (string.Equals(Path.GetFullPath(ResultDir), SourceDir, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(LocalizationService.T("processor.error.output_equals_source"));
+
+        Directory.CreateDirectory(ResultDir);
+        CleanupTempFiles();
+        Files.AddRange(FindImages());
+        Stats.TotalCount = Files.Count;
+    }
+
+    private void CleanupTempFiles()
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(ResultDir, "*.tmp-*", SearchOption.TopDirectoryOnly))
+            {
+                try { File.Delete(file); } catch { }
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to clean temporary output files", ex);
+        }
+    }
+
+    private List<string> FindImages()
+    {
+        if (SelectedFiles.Count > 0)
+        {
+            return SelectedFiles
+                .Where(file => File.Exists(file) && SupportedExtensions.Contains(Path.GetExtension(file)))
+                .Select(Path.GetFullPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(file => Path.GetFileName(file), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        if (!Directory.Exists(SourceDir)) return new List<string>();
+        return Directory.EnumerateFiles(SourceDir, "*", SearchOption.TopDirectoryOnly)
+            .Where(file => SupportedExtensions.Contains(Path.GetExtension(file)))
+            .OrderBy(file => Path.GetFileName(file), StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private string GetResultDir()
+    {
+        var folder = string.IsNullOrWhiteSpace(Settings.OutputFolderName)
+            ? "WallLift_result"
+            : Settings.OutputFolderName.Trim();
+
+        if (folder is "." or ".." || folder.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new InvalidOperationException(LocalizationService.T("processor.error.invalid_output"));
+
+        var baseDir = string.IsNullOrWhiteSpace(Settings.OutputBaseDir) ? SourceDir : Settings.OutputBaseDir!;
+        var basePath = Path.GetFullPath(baseDir);
+        var result = Path.GetFullPath(Path.Combine(basePath, folder));
+        var prefix = basePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                     + Path.DirectorySeparatorChar;
+        if (!result.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(LocalizationService.T("processor.error.invalid_output"));
+        return result;
+    }
+
+    public void Pause()
+    {
+        _pauseEvent.Reset();
+        StatusChanged?.Invoke(LocalizationService.T("processor.state.paused"));
+    }
+
+    public void Resume()
+    {
+        _pauseEvent.Set();
+        StatusChanged?.Invoke(LocalizationService.T("processor.state.resumed"));
+    }
+
+    public void Cancel()
+    {
+        StatusChanged?.Invoke(LocalizationService.T("processor.state.cancelling"));
+        _cts.Cancel();
+        _pauseEvent.Set();
+    }
+
+    public async Task RunAsync()
+    {
+        StatusChanged?.Invoke(LocalizationService.T("processor.state.started"));
+        TotalProgressChanged?.Invoke(Stats.DoneCount, Stats.TotalCount, Stats.TotalPercent);
+        StatsChanged?.Invoke(Stats);
+
+        if (Files.Count == 0)
+        {
+            StatusChanged?.Invoke(LocalizationService.T("processor.state.no_images"));
+            Finish(false, 0);
+            return;
+        }
+
+        try
+        {
+            if (Settings.UseAi ? Math.Max(1, Settings.MaxWorkers) > 1 : Settings.UseThreads)
+                await RunThreadedAsync();
+            else
+                await RunSingleAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when the user cancels.
+        }
+        finally
+        {
+            if (Token.IsCancellationRequested)
+                StatusChanged?.Invoke(LocalizationService.T("processor.state.cancelled"));
+            else if (Errors.Count > 0)
+                StatusChanged?.Invoke(LocalizationService.T("processor.state.finished_errors"));
+            else
+                StatusChanged?.Invoke(LocalizationService.T("processor.state.finished"));
+
+            Finish(Token.IsCancellationRequested, Errors.Count);
+        }
+    }
+
+    private async Task RunSingleAsync()
+    {
+        foreach (var file in Files)
+        {
+            if (Token.IsCancellationRequested) break;
+            if (!await WaitIfPausedAsync(Token)) break;
+
+            FileStarted?.Invoke(Path.GetFileName(file));
+            var result = await SafeProcessOneAsync(file, uiEnabled: true);
+            ApplyResult(file, result);
+        }
+    }
+
+    private async Task RunThreadedAsync()
+    {
+        var workers = Math.Max(1, Settings.MaxWorkers);
+        var options = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = workers,
+            CancellationToken = Token,
+        };
+
+        try
+        {
+            await Parallel.ForEachAsync(Files, options, async (file, ct) =>
+            {
+                if (!await WaitIfPausedAsync(ct)) return;
+                FileStarted?.Invoke(Path.GetFileName(file));
+                var result = await SafeProcessOneAsync(file, uiEnabled: true);
+                ApplyResult(file, result);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when the user cancels.
+        }
+    }
+
+    private async Task<bool> WaitIfPausedAsync(CancellationToken token)
+    {
+        if (token.IsCancellationRequested) return false;
+        if (_pauseEvent.IsSet) return true;
+
+        try
+        {
+            await Task.Run(() =>
+            {
+                while (!_pauseEvent.Wait(100))
+                    token.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+            }, token);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<ProcessResult> SafeProcessOneAsync(string file, bool uiEnabled)
+    {
+        try
+        {
+            if (Token.IsCancellationRequested) return new ProcessResult { Status = "cancelled" };
+            if (!await WaitIfPausedAsync(Token)) return new ProcessResult { Status = "cancelled" };
+            return await ProcessOneAsync(file, uiEnabled);
+        }
+        catch (OperationCanceledException)
+        {
+            return new ProcessResult { Status = "cancelled" };
+        }
+        catch (Exception ex)
+        {
+            if (Token.IsCancellationRequested) return new ProcessResult { Status = "cancelled" };
+            LogService.Error($"Failed to process {file}", ex);
+            return new ProcessResult { Status = "error", Error = ex.Message };
+        }
+    }
+
+    private void ApplyResult(string file, ProcessResult result)
+    {
+        if (result.Status == "cancelled") return;
+
+        lock (Stats)
+        {
+            Stats.DoneCount++;
+            var name = Path.GetFileName(file);
+            if (result.Status == "copied")
+            {
+                Stats.CopiedCount++;
+                if (Stats.CopiedFiles.Count < MaxStatsEntries) Stats.CopiedFiles.Add(name);
+                FileCopied?.Invoke(name);
+            }
+            else if (result.Status == "processed")
+            {
+                Stats.ProcessedCount++;
+                if (Stats.ProcessedFiles.Count < MaxStatsEntries) Stats.ProcessedFiles.Add(name);
+                FileProcessed?.Invoke(name);
+            }
+            else
+            {
+                Stats.ErrorCount++;
+                if (Stats.ErrorFiles.Count < MaxStatsEntries) Stats.ErrorFiles.Add(name);
+                var error = string.IsNullOrWhiteSpace(result.Error) ? "unknown" : result.Error;
+                if (Errors.Count < MaxStatsEntries)
+                {
+                    Errors.Add(LocalizationService.T("processor.error.file",
+                        ("filename", name), ("error", error), ("line", new string('-', 80))));
+                }
+                FileError?.Invoke(name, error);
+            }
+        }
+
+        TotalProgressChanged?.Invoke(Stats.DoneCount, Stats.TotalCount, Stats.TotalPercent);
+        StatsChanged?.Invoke(Stats);
+    }
+
+    private async Task<ProcessResult> ProcessOneAsync(string file, bool uiEnabled)
+    {
+        if (Token.IsCancellationRequested) return new ProcessResult { Status = "cancelled" };
+        if (uiEnabled) CurrentProgressChanged?.Invoke(0, LocalizationService.T("processor.opening_file"));
+
+        using var decoded = DecodeOriented(file);
+        var originalWidth = decoded.Width;
+        var originalHeight = decoded.Height;
+        var (newWidth, newHeight) = CalculateNewSize(originalWidth, originalHeight);
+        var resizeNeeded = newWidth != originalWidth || newHeight != originalHeight;
+        var upscaleNeeded = newWidth > originalWidth || newHeight > originalHeight;
+
+        if (uiEnabled)
+        {
+            CurrentProgressChanged?.Invoke(20, LocalizationService.T("processor.original_size",
+                ("width", originalWidth), ("height", originalHeight)));
+            CurrentProgressChanged?.Invoke(35, LocalizationService.T("processor.target_size",
+                ("width", newWidth), ("height", newHeight)));
+        }
+
+        if (!resizeNeeded && Settings.KeepOriginalIfNoResize)
+        {
+            var outPath = ReserveOutputPath(file, Path.GetExtension(file));
+            if (uiEnabled) CurrentProgressChanged?.Invoke(70, LocalizationService.T("processor.copying_unchanged"));
+            try
+            {
+                await CopyFileAtomicAsync(file, outPath);
+            }
+            catch
+            {
+                TryDelete(outPath);
+                throw;
+            }
+            if (uiEnabled) CurrentProgressChanged?.Invoke(100, LocalizationService.T("processor.copied_unchanged"));
+            return new ProcessResult { Status = "copied", OutputPath = outPath };
+        }
+
+        if (Settings.UseAi && upscaleNeeded)
+        {
+            if (uiEnabled) CurrentProgressChanged?.Invoke(45, LocalizationService.T("processor.ai_upscale"));
+
+            var model = Settings.AiModel;
+            if (Settings.AutoStyleAnalysis)
+            {
+                if (uiEnabled) CurrentProgressChanged?.Invoke(46, LocalizationService.T("processor.analyzing_style"));
+                model = await _styleAnalyzer.ChooseModelAsync(file, Settings.AiModel, Token);
+                if (uiEnabled) CurrentProgressChanged?.Invoke(47, LocalizationService.T("processor.auto_model", ("model", model)));
+            }
+
+            var aiPath = await RunAiUpscaleAsync(file, model);
+            try
+            {
+                if (Token.IsCancellationRequested) return new ProcessResult { Status = "cancelled" };
+                if (uiEnabled) CurrentProgressChanged?.Invoke(75, LocalizationService.T("processor.final_resize",
+                    ("width", newWidth), ("height", newHeight)));
+
+                using var aiBitmap = SKBitmap.Decode(aiPath)
+                    ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_decode"));
+                using var resized = aiBitmap.Resize(new SKImageInfo(newWidth, newHeight),
+                    new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
+                    ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_resize"));
+
+                var format = GetOutputFormat(file);
+                var extension = GetOutputExtension(file, format);
+                var outPath = ReserveOutputPath(file, extension);
+                if (uiEnabled) CurrentProgressChanged?.Invoke(90, LocalizationService.T("processor.saving_image",
+                    ("format", format.ToUpperInvariant())));
+                try
+                {
+                    await SaveBitmapAsync(resized, outPath, format);
+                }
+                catch
+                {
+                    TryDelete(outPath);
+                    throw;
+                }
+                if (uiEnabled) CurrentProgressChanged?.Invoke(100, LocalizationService.T("processor.done"));
+                return new ProcessResult { Status = "processed", OutputPath = outPath };
+            }
+            finally
+            {
+                TryDelete(aiPath);
+            }
+        }
+
+        if (uiEnabled) CurrentProgressChanged?.Invoke(55, LocalizationService.T("processor.standard_resize"));
+        using var finalBitmap = decoded.Resize(new SKImageInfo(newWidth, newHeight),
+            new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
+            ?? throw new InvalidOperationException(LocalizationService.T("processor.error.resize"));
+
+        var outputFormat = GetOutputFormat(file);
+        var outputExtension = GetOutputExtension(file, outputFormat);
+        var outputPath = ReserveOutputPath(file, outputExtension);
+        if (uiEnabled) CurrentProgressChanged?.Invoke(85, LocalizationService.T("processor.saving_image",
+            ("format", outputFormat.ToUpperInvariant())));
+        try
+        {
+            await SaveBitmapAsync(finalBitmap, outputPath, outputFormat);
+        }
+        catch
+        {
+            TryDelete(outputPath);
+            throw;
+        }
+        if (uiEnabled) CurrentProgressChanged?.Invoke(100, LocalizationService.T("processor.done"));
+        return new ProcessResult { Status = "processed", OutputPath = outputPath };
+    }
+
+    private (int Width, int Height) CalculateNewSize(int width, int height)
+        => CalculateNewSize(width, height, Settings.MinWidth, Settings.MinHeight);
+
+    internal static (int Width, int Height) CalculateNewSize(int width, int height, int minWidth, int minHeight)
+    {
+        // Minimum mode: never downscale; enlarge only as much as needed to
+        // reach the requested minimum size.
+        var scale = Math.Max(1.0, Math.Max(minWidth / (double)width, minHeight / (double)height));
+        return ((int)Math.Ceiling(width * scale), (int)Math.Ceiling(height * scale));
+    }
+
+    private string GetOutputFormat(string sourceFile)
+    {
+        var selected = (Settings.OutputFormat ?? "jpg").ToLowerInvariant();
+        if (selected == "keep")
+        {
+            var sourceFormat = Path.GetExtension(sourceFile).ToLowerInvariant().TrimStart('.');
+            if (sourceFormat == "jpeg") return "jpg";
+            if (sourceFormat == "tif") return "tiff";
+            if (sourceFormat is "jpg" or "png" or "webp" or "bmp" or "tiff") return sourceFormat;
+            return "jpg";
+        }
+        if (selected is "jpg" or "png" or "webp" or "bmp" or "tiff") return selected;
+        return "jpg";
+    }
+
+    private static string GetOutputExtension(string sourceFile, string format)
+    {
+        if (format == "jpg" && Path.GetExtension(sourceFile).Equals(".jpeg", StringComparison.OrdinalIgnoreCase))
+            return ".jpeg";
+        if (format == "tiff" && Path.GetExtension(sourceFile).Equals(".tiff", StringComparison.OrdinalIgnoreCase))
+            return ".tiff";
+        return format == "tiff" ? ".tif" : $".{format}";
+    }
+
+    private string ReserveOutputPath(string sourceFile, string extension)
+    {
+        var baseName = Path.GetFileNameWithoutExtension(sourceFile);
+        lock (_outputLock)
+        {
+            var candidate = Path.Combine(ResultDir, baseName + extension);
+            var counter = 1;
+
+            if (Settings.OverwriteFiles)
+            {
+                while (!_reservedOutputs.Add(candidate))
+                {
+                    candidate = Path.Combine(ResultDir, $"{baseName}_{counter}{extension}");
+                    counter++;
+                }
+                return candidate;
+            }
+
+            while (File.Exists(candidate) || !_reservedOutputs.Add(candidate))
+            {
+                candidate = Path.Combine(ResultDir, $"{baseName}_{counter}{extension}");
+                counter++;
+            }
+
+            // Reserve the name for this run. The file is replaced atomically
+            // when the image has been encoded.
+            try
+            {
+                using var _ = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            }
+            catch (IOException)
+            {
+                // Extremely unlikely race; fall back to a unique name.
+                candidate = Path.Combine(ResultDir, $"{baseName}_{Guid.NewGuid():N}{extension}");
+                using var _ = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            }
+            return candidate;
+        }
+    }
+
+    private static async Task CopyFileAtomicAsync(string source, string destination)
+    {
+        var temp = destination + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
+                             256 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            await using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None,
+                             256 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                await input.CopyToAsync(output);
+            }
+            File.Move(temp, destination, true);
+        }
+        finally
+        {
+            TryDelete(temp);
+        }
+    }
+
+    private async Task SaveBitmapAsync(SKBitmap bitmap, string path, string format)
+    {
+        if (format == "tiff")
+        {
+            await Task.Run(() => SaveTiff(bitmap, path), Token);
+            return;
+        }
+
+        if (format == "bmp")
+        {
+            await Task.Run(() => SaveBmp(bitmap, path), Token);
+            return;
+        }
+
+        await Task.Run(() =>
+        {
+            using var source = format is "jpg" ? FlattenForOpaque(bitmap) : null;
+            var bitmapToSave = source ?? bitmap;
+            using var image = SKImage.FromBitmap(bitmapToSave);
+            using var data = image.Encode(format switch
+            {
+                "jpg" => SKEncodedImageFormat.Jpeg,
+                "png" => SKEncodedImageFormat.Png,
+                "webp" => SKEncodedImageFormat.Webp,
+                _ => SKEncodedImageFormat.Jpeg,
+            }, format == "png" ? 100 : Settings.JpegQuality);
+
+            if (data is null)
+                throw new InvalidOperationException(LocalizationService.T("processor.error.encode",
+                    ("format", format.ToUpperInvariant())));
+            var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                    data.SaveTo(stream);
+                File.Move(temp, path, true);
+            }
+            finally
+            {
+                TryDelete(temp);
+            }
+        }, Token);
+    }
+
+    private static SKBitmap? FlattenForOpaque(SKBitmap bitmap)
+    {
+        if (bitmap.AlphaType == SKAlphaType.Opaque) return null;
+        var flattened = new SKBitmap(new SKImageInfo(bitmap.Width, bitmap.Height,
+            SKColorType.Bgra8888, SKAlphaType.Opaque));
+        using var canvas = new SKCanvas(flattened);
+        canvas.Clear(SKColors.Black);
+        canvas.DrawBitmap(bitmap, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None), null);
+        return flattened;
+    }
+
+    private static void SaveTiff(SKBitmap bitmap, string path)
+    {
+        using var converted = bitmap.ColorType == SKColorType.Bgra8888
+            ? null
+            : bitmap.Copy(SKColorType.Bgra8888);
+        var source = converted ?? bitmap;
+        var width = source.Width;
+        var height = source.Height;
+        var stride = source.RowBytes;
+        var pixels = new byte[stride * height];
+        Marshal.Copy(source.GetPixels(), pixels, 0, pixels.Length);
+
+        var bitmapSource = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null,
+            pixels, stride);
+        bitmapSource.Freeze();
+
+        var encoder = new TiffBitmapEncoder { Compression = TiffCompressOption.Zip };
+        encoder.Frames.Add(BitmapFrame.Create(bitmapSource));
+
+        var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                encoder.Save(stream);
+            File.Move(temp, path, true);
+        }
+        finally
+        {
+            TryDelete(temp);
+        }
+    }
+
+    private static void SaveBmp(SKBitmap bitmap, string path)
+    {
+        using var flattened = FlattenForOpaque(bitmap);
+        var source = flattened ?? bitmap;
+        var width = source.Width;
+        var height = source.Height;
+        var stride = source.RowBytes;
+        var pixels = new byte[stride * height];
+        Marshal.Copy(source.GetPixels(), pixels, 0, pixels.Length);
+
+        var bitmapSource = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null,
+            pixels, stride);
+        bitmapSource.Freeze();
+
+        var encoder = new BmpBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmapSource));
+
+        var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                encoder.Save(stream);
+            File.Move(temp, path, true);
+        }
+        finally
+        {
+            TryDelete(temp);
+        }
+    }
+
+    private static SKBitmap DecodeOriented(string file)
+    {
+        SKBitmap? bitmap = null;
+        var origin = SKEncodedOrigin.TopLeft;
+
+        try
+        {
+            using var data = SKData.Create(file);
+            using var codec = SKCodec.Create(data);
+            if (codec is not null)
+            {
+                origin = codec.EncodedOrigin;
+                var info = new SKImageInfo(codec.Info.Width, codec.Info.Height,
+                    SKColorType.Bgra8888, SKAlphaType.Premul);
+                if ((long)info.Width * info.Height > MaxPixels)
+                    throw new InvalidOperationException(LocalizationService.T("processor.error.too_large",
+                        ("width", info.Width), ("height", info.Height)));
+                var candidate = new SKBitmap(info);
+                var result = codec.GetPixels(info, candidate.GetPixels());
+                if (result == SKCodecResult.Success)
+                    bitmap = candidate;
+                else
+                    candidate.Dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Error($"SkiaSharp codec failed for {file}", ex);
+        }
+
+        if (bitmap is null)
+        {
+            try { bitmap = SKBitmap.Decode(file); }
+            catch (Exception ex) { LogService.Error($"SKBitmap.Decode failed for {file}", ex); }
+
+            if (bitmap is null)
+                bitmap = DecodeWithWpf(file);
+
+            if (bitmap is null)
+                throw new InvalidOperationException(LocalizationService.T("processor.error.decode"));
+
+            if ((long)bitmap.Width * bitmap.Height > MaxPixels)
+            {
+                var width = bitmap.Width;
+                var height = bitmap.Height;
+                bitmap.Dispose();
+                throw new InvalidOperationException(LocalizationService.T("processor.error.too_large",
+                    ("width", width), ("height", height)));
+            }
+        }
+
+        return ApplyOrientation(bitmap, origin);
+    }
+
+    private static SKBitmap ApplyOrientation(SKBitmap bitmap, SKEncodedOrigin origin)
+    {
+        if (origin == SKEncodedOrigin.TopLeft) return bitmap;
+
+        var swap = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
+            or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+        var width = swap ? bitmap.Height : bitmap.Width;
+        var height = swap ? bitmap.Width : bitmap.Height;
+
+        var result = new SKBitmap(new SKImageInfo(width, height,
+            SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(result);
+        canvas.Clear(SKColors.Transparent);
+
+        var matrix = origin switch
+        {
+            SKEncodedOrigin.TopRight => new SKMatrix(-1, 0, bitmap.Width, 0, 1, 0, 0, 0, 1),
+            SKEncodedOrigin.BottomRight => new SKMatrix(-1, 0, bitmap.Width, 0, -1, bitmap.Height, 0, 0, 1),
+            SKEncodedOrigin.BottomLeft => new SKMatrix(1, 0, 0, 0, -1, bitmap.Height, 0, 0, 1),
+            SKEncodedOrigin.LeftTop => new SKMatrix(0, 1, 0, 1, 0, 0, 0, 0, 1),
+            SKEncodedOrigin.RightTop => new SKMatrix(0, -1, bitmap.Height, 1, 0, 0, 0, 0, 1),
+            SKEncodedOrigin.RightBottom => new SKMatrix(0, -1, bitmap.Height, -1, 0, bitmap.Width, 0, 0, 1),
+            SKEncodedOrigin.LeftBottom => new SKMatrix(0, 1, 0, -1, 0, bitmap.Width, 0, 0, 1),
+            _ => SKMatrix.Identity,
+        };
+
+        canvas.SetMatrix(matrix);
+        canvas.DrawBitmap(bitmap, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None), null);
+        bitmap.Dispose();
+        return result;
+    }
+
+    private static SKBitmap? DecodeWithWpf(string file)
+    {
+        try
+        {
+            using var stream = File.OpenRead(file);
+            var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat,
+                BitmapCacheOption.OnLoad);
+            var frame = decoder.Frames[0];
+            var converted = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+            var width = converted.PixelWidth;
+            var height = converted.PixelHeight;
+            var stride = width * 4;
+            var pixels = new byte[stride * height];
+            converted.CopyPixels(pixels, stride, 0);
+
+            var bitmap = new SKBitmap(new SKImageInfo(width, height,
+                SKColorType.Bgra8888, SKAlphaType.Premul));
+            Marshal.Copy(pixels, 0, bitmap.GetPixels(), pixels.Length);
+            return bitmap;
+        }
+        catch (Exception ex)
+        {
+            LogService.Error($"WPF decoder failed for {file}", ex);
+            return null;
+        }
+    }
+
+    private async Task<string> RunAiUpscaleAsync(string file, string model)
+    {
+        var executable = Settings.AiExePath;
+        if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
+        {
+            throw new FileNotFoundException(LocalizationService.T("processor.realesrgan_missing",
+                ("path", executable)));
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "walllift_ai_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            // Always feed an oriented PNG to the external tool; this keeps
+            // EXIF-rotated photos correct and avoids format support differences.
+            var inputForAi = Path.Combine(tempDir, "input.png");
+            using (var oriented = DecodeOriented(file))
+            using (var image = SKImage.FromBitmap(oriented))
+            using (var data = image.Encode(SKEncodedImageFormat.Png, 100)
+                              ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_input")))
+            using (var stream = new FileStream(inputForAi, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                data.SaveTo(stream);
+            }
+
+            var outputFromAi = Path.Combine(tempDir, "ai_output.png");
+            var psi = new ProcessStartInfo(executable)
+            {
+                WorkingDirectory = Path.GetDirectoryName(executable) ?? tempDir,
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            psi.ArgumentList.Add("-i");
+            psi.ArgumentList.Add(inputForAi);
+            psi.ArgumentList.Add("-o");
+            psi.ArgumentList.Add(outputFromAi);
+            psi.ArgumentList.Add("-n");
+            psi.ArgumentList.Add(model);
+            psi.ArgumentList.Add("-s");
+            psi.ArgumentList.Add(Settings.AiScale.ToString());
+            psi.ArgumentList.Add("-f");
+            psi.ArgumentList.Add("png");
+            psi.ArgumentList.Add("-g");
+            psi.ArgumentList.Add(Settings.AiGpuId.ToString());
+            psi.ArgumentList.Add("-t");
+            psi.ArgumentList.Add(Settings.AiTileSize.ToString());
+            psi.ArgumentList.Add("-j");
+            psi.ArgumentList.Add(Settings.AiThreadConfig);
+
+            using var process = Process.Start(psi)
+                ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_start"));
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(Token);
+            var stderrTask = process.StandardError.ReadToEndAsync(Token);
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            timeout.CancelAfter(TimeSpan.FromMinutes(10));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                throw;
+            }
+
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
+            if (Token.IsCancellationRequested)
+                throw new OperationCanceledException(Token);
+
+            var commandLine = executable + " " + string.Join(" ", psi.ArgumentList.Select(Quote));
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException(LocalizationService.T("processor.realesrgan_failed",
+                    ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr)));
+            }
+            if (!File.Exists(outputFromAi) || new FileInfo(outputFromAi).Length == 0)
+            {
+                throw new InvalidOperationException(LocalizationService.T("processor.realesrgan_no_output",
+                    ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr)));
+            }
+
+            var finalOutput = Path.Combine(Path.GetTempPath(),
+                "walllift_ai_result_" + Guid.NewGuid().ToString("N") + ".png");
+            File.Copy(outputFromAi, finalOutput, true);
+
+            if (Settings.AiCooldownSeconds > 0)
+                await Task.Delay(TimeSpan.FromSeconds(Settings.AiCooldownSeconds), Token);
+
+            return finalOutput;
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDir);
+        }
+    }
+
+    private static string Quote(string value) => value.Contains(' ') ? "\"" + value + "\"" : value;
+
+    private void Finish(bool cancelled, int errorsCount)
+    {
+        Finished?.Invoke(cancelled, errorsCount, ResultDir);
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try { if (Directory.Exists(path)) Directory.Delete(path, true); } catch { }
+    }
+}

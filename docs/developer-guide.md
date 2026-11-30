@@ -1,0 +1,64 @@
+# Руководство разработчика
+
+## Стек
+
+- .NET 8 WPF;
+- MaterialDesignThemes 5.4.0;
+- SkiaSharp 4.154.0;
+- WPF/WIC для TIFF/BMP;
+- System.Management (GPU names);
+- xUnit для тестов.
+
+## Сборка и запуск
+
+```powershell
+dotnet build WallLift.csproj
+dotnet test WallLift.Tests\WallLift.Tests.csproj
+.\bin\Debug\net8.0-windows\WallLift.exe
+```
+
+Не используйте `dotnet run` для обычного запуска: появляется консольный хост `dotnet`.
+
+## Структура
+
+- `MainWindow` — настройки, адаптивная компоновка, встроенная панель ИИ.
+- `ProgressWindow` — прогресс, списки, пауза/отмена, компактный режим.
+- `AiSettingsWindow` — обёртка `AiSettingsPanel` для маленького окна.
+- `UpdateWindow` — проверка, SHA256, Authenticode, загрузка.
+- `DesignWindow` — тема.
+- `Views/AiSettingsPanel` — общая панель ИИ.
+- `Views/MessageDialogWindow` + `AppDialog` — единые диалоги.
+- `Services/ImageProcessor` — обработка; `SettingsStorage` — JSON; `LocalizationService` — локализация; `ThemeManager` — темы; `UpdateChecker` — обновления; `AiAssetsService` — ассеты; `WindowChromeHelper` — chrome/DPI/флаги.
+- `Controls/AppComboBox` — ComboBox, открывающийся по клику на всю область.
+
+## Потоки
+
+- Обычная обработка: `Parallel.ForEachAsync` с `MaxDegreeOfParallelism = max_workers`.
+- AI: то же, если `max_workers > 1`; иначе последовательно.
+- Пауза — `ManualResetEventSlim`; отмена — `CancellationToken`; AI-процесс убивается деревом.
+
+## Настройки
+
+`SettingsStorage.LoadSettings()` → `AppSettings`; `SaveSettings(settings, saveProcessing)` делает merge в существующий JSON, атомарную запись и backup. Неизвестные ключи сохраняются.
+
+## Локализация
+
+`LocalizationService.Load(code)` + `LocExtension` (`{loc:Loc key}`) в XAML. Ключи en/ru должны совпадать; тест `LocalizationTests` проверяет parity и плейсхолдеры.
+
+## Темы
+
+`ThemeManager.Apply(mode)` выбирает Light/Dark/System, применяет `PaletteHelper` и палитру `Themes/*.xaml`. Тема применяется в `App.OnStartup` до окна.
+
+## Обновления
+
+`UpdateChecker` читает GitHub latest, сравнивает SemVer, скачивает потоком. `UpdateWindow` проверяет SHA256 (если указан в release notes) и Authenticode через WinVerifyTrust. Неподписанный установщик требует подтверждения.
+
+## Тесты
+
+- Unit: `WallLift.Tests`.
+- Harness обработки: см. историю/аудит; проверяет EXIF, форматы, TIFF, AI.
+- UI smoke: `tests/ui-smoke.ps1`.
+
+## Релиз
+
+См. `docs/release-checklist.md`. Push/релиз — только по явной команде пользователя.

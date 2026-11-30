@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to WallLift are documented here.
+
+## [0.3.0] - 2026-12-01
+
+### Added
+- Unit-тесты (`WallLift.Tests`), CI workflow, publish-профили, Inno Setup installer.
+- Single-instance activation with command-line path forwarding.
+- First-launch language selection.
+- SHA256/Authenticode verification for downloaded updates.
+- Compact progress mode (half width, pause, expand, open result/close).
+- Custom app-styled dialogs; fixed-size native flags.
+- AI settings embedded in the main window when there is enough room.
+- GPU names, units and tooltips in AI settings.
+- EXIF orientation, real TIFF/BMP encoders, atomic output, collision protection.
+- AI asset download/verify (Real-ESRGAN, CLIP, style analyzer).
+- Documentation: user/developer guides, settings schema, AI/accessibility/backup docs.
+
+### Changed
+- Settings are typed, bool-safe, merge-saved, atomic, with backup and schema version.
+- Full en/ru localization with live bindings; all user-facing messages localized.
+- MD3 palette and unified window chrome; DPI manifest; visible title-bar buttons.
+- Main window min size 920×580; adaptive layout; fixed windows cannot be resized/maximized by Windows tools.
+- AI processing can use multiple workers.
+- Update checker reads version from assembly and streams downloads with progress.
+
+### Fixed
+- Bool settings always false; lost theme/window state/unknown keys.
+- Dark theme contrast and black-on-dark tooltips.
+- Language selection only changing `Title`.
+- Clipped text/comboboxes; Quality showing “10” instead of “100”.
+- Window off-screen on secondary DPI; maximized window covering taskbar.
+- AI process deadlock/cancel; EXIF/TIFF output; partial files.
+- Progress lists/current file/errors; close/cancel behavior.
+- Console window when launching the GUI app (use `.exe`/shortcut; `dotnet run` remains a console host).
+
+## [0.2.0] - 2026-11-30
+
+- C# WPF migration baseline; Material Design, SkiaSharp, localization, themes, settings, AI stubs, update check.
+
+## Python versions
+
+- v0.1.1–v0.1.6 — previous Python implementation (v0.1.6 removed from GitHub).

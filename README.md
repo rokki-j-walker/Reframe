@@ -1,0 +1,59 @@
+# WallLift (C# / WPF)
+
+WallLift — приложение для подготовки обоев и пакетной обработки изображений: изменение размера с сохранением пропорций, копирование оригиналов, многопоточная обработка, AI-апскейл Real-ESRGAN, локализация en/ru, темы Light/Dark.
+
+## Требования
+
+- Windows 10/11 x64;
+- .NET 8 SDK для сборки;
+- для AI-режима — Real-ESRGAN ncnn-vulkan, модели и (опционально) CLIP/style analyzer. Их можно скачать из встроенных настроек ИИ.
+
+## Сборка
+
+```powershell
+dotnet build WallLift.csproj
+```
+
+## Запуск
+
+```powershell
+.\WallLift.lnk
+# или
+.\bin\Debug\net8.0-windows\WallLift.exe
+```
+
+`dotnet run` запускает консольный хост `dotnet`, поэтому при таком запуске может появляться окно консоли. Для обычного запуска используйте ярлык или `.exe`.
+
+## Тесты
+
+```powershell
+dotnet test WallLift.Tests\WallLift.Tests.csproj
+```
+
+## Публикация и установщик
+
+```powershell
+dotnet publish WallLift.csproj -c Release -p:PublishProfile=win-x64
+.\scripts\build-installer.ps1
+```
+
+Установщик: `installer\Output\WallLift-<version>-setup-windows-x64.exe`.
+
+## Структура
+
+- `MainWindow.xaml/.cs` — главное окно и встроенная панель ИИ;
+- `ProgressWindow.xaml/.cs` — прогресс и компактный режим;
+- `AiSettingsWindow.xaml/.cs` — диалог ИИ для маленького окна;
+- `Views/` — `AiSettingsPanel`, `MessageDialogWindow`, `AppDialog`;
+- `Controls/` — `AppComboBox`;
+- `Services/` — обработка, настройки, локализация, обновления, AI-ассеты, темы, GPU, single instance;
+- `Models/` — модели;
+- `Styles/`, `Themes/` — стили и палитры;
+- `lang/` — `en.json`, `ru.json`;
+- `WallLift.Tests/` — unit-тесты;
+- `installer/`, `scripts/`, `docs/` — установщик, сборка, документация.
+
+## Важно
+
+- Репозиторий и релизы на GitHub не обновляются автоматически. Push/релиз — только по явной команде.
+- Настройки: `%APPDATA%\WallLift\settings.json`, логи: `%APPDATA%\WallLift\logs`.

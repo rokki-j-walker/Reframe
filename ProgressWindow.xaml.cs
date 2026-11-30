@@ -1,0 +1,348 @@
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using MaterialDesignThemes.Wpf;
+using WallLift.Models;
+using WallLift.Services;
+using WallLift.Views;
+
+namespace WallLift;
+
+public partial class ProgressWindow : Window
+{
+    private readonly ImageProcessor _processor;
+    private bool _finished;
+    private bool _closed;
+    private bool _closeRequested;
+    private bool _compact;
+    private double _normalWidth = 860;
+    private double _normalHeight = 600;
+    private double _normalMinWidth = 720;
+    private double _normalMinHeight = 500;
+    private WindowState _normalState = WindowState.Normal;
+    private Task? _runTask;
+
+    public ProgressWindow(AppSettings settings, List<string> selectedFiles, string folder)
+    {
+        InitializeComponent();
+        WindowChromeHelper.Attach(this);
+        WindowPlacement.ApplyTestScreenIfRequested(this);
+
+        var sourceDir = selectedFiles.Count > 0
+            ? Path.GetDirectoryName(selectedFiles[0]) ?? folder
+            : folder;
+
+        _processor = new ImageProcessor(sourceDir, settings, selectedFiles);
+
+        StateText.Text = LocalizationService.T("progress.state.preparing");
+        CurrentFileText.Text = LocalizationService.T("progress.initial.file");
+        TotalText.Text = LocalizationService.T("progress.total", ("done", 0), ("total", 0), ("percent", 0));
+        CurrentText.Text = LocalizationService.T("progress.current.percent", ("percent", 0));
+        ResultPathText.Text = LocalizationService.T("progress.folder", ("path", _processor.ResultDir));
+
+        _processor.StatusChanged += status => RunOnUi(() => StateText.Text = status);
+        _processor.TotalProgressChanged += (done, total, percent) => RunOnUi(() =>
+        {
+            TotalBar.Value = percent;
+            CompactBar.Value = percent;
+            TotalText.Text = LocalizationService.T("progress.total",
+                ("done", done), ("total", total), ("percent", percent));
+        });
+        _processor.CurrentProgressChanged += (percent, text) => RunOnUi(() =>
+        {
+            CurrentBar.Value = percent;
+            CurrentText.Text = string.IsNullOrWhiteSpace(text)
+                ? LocalizationService.T("progress.current.percent", ("percent", percent))
+                : LocalizationService.T("progress.current.text", ("text", text));
+        });
+        _processor.FileStarted += file => RunOnUi(() =>
+        {
+            CurrentFileText.Text = LocalizationService.T("progress.file", ("filename", file));
+            CurrentFileText.ToolTip = file;
+        });
+        _processor.FileCopied += file => RunOnUi(() => AddItem(CopiedBox, file));
+        _processor.FileProcessed += file => RunOnUi(() => AddItem(ProcessedBox, file));
+        _processor.FileError += (file, error) => RunOnUi(() => AddError(file, error));
+        _processor.StatsChanged += stats => RunOnUi(() => UpdateStats(stats));
+        _processor.Finished += (cancelled, errors, resultDir) => RunOnUi(() =>
+            OnFinished(cancelled, errors, resultDir));
+
+        Loaded += ProgressWindow_Loaded;
+        SizeChanged += (_, _) => UpdateContentWidth();
+        Closed += (_, _) => _closed = true;
+    }
+
+    private void UpdateContentWidth()
+    {
+        if (ProgressContentGrid is null) return;
+        ProgressContentGrid.Width = Math.Clamp(ActualWidth - 32, 600, 1100);
+    }
+
+    private async void ProgressWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_compact) SetCompact(false);
+        UpdateContentWidth();
+        try
+        {
+            _runTask = _processor.RunAsync();
+            await _runTask;
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Processing failed unexpectedly", ex);
+            RunOnUi(() =>
+            {
+                if (_closed) return;
+                _finished = true;
+                StateText.Text = LocalizationService.T("progress.finished_errors", ("count", 1));
+                ResultPathText.Text = LocalizationService.T("progress.result", ("path", _processor.ResultDir));
+                PauseButton.IsEnabled = false;
+                CancelButton.Visibility = Visibility.Collapsed;
+                CloseButton.Visibility = Visibility.Visible;
+                OpenResultButton.Visibility = Visibility.Visible;
+            });
+        }
+    }
+
+    private void UpdateStats(ProcessingStats stats)
+    {
+        CopiedHeader.Text = LocalizationService.T("progress.copied",
+            ("count", stats.CopiedCount), ("total", stats.TotalCount), ("percent", stats.CopiedPercent));
+        ProcessedHeader.Text = LocalizationService.T("progress.processed",
+            ("count", stats.ProcessedCount), ("total", stats.TotalCount), ("percent", stats.ProcessedPercent));
+        ErrorsHeader.Text = LocalizationService.T("progress.errors",
+            ("count", stats.ErrorCount), ("total", stats.TotalCount), ("percent", stats.ErrorPercent));
+    }
+
+    private static void AddItem(ListBox list, string file)
+    {
+        if (list.Items.Count >= 2000) return;
+        list.Items.Add(file);
+        list.ScrollIntoView(file);
+    }
+
+    private void AddError(string file, string error)
+    {
+        if (ErrorsBox.Items.Count >= 2000) return;
+        var item = new ListBoxItem
+        {
+            Content = LocalizationService.T("progress.file_error_short", ("filename", file)),
+            ToolTip = error,
+            Foreground = TryFindResource("AppErrorBrush") as Brush ?? Brushes.OrangeRed,
+            Padding = new Thickness(4, 2, 4, 2),
+        };
+        ErrorsBox.Items.Add(item);
+        ErrorsBox.ScrollIntoView(item);
+    }
+
+    private void OnFinished(bool cancelled, int errors, string resultDir)
+    {
+        if (_closed) return;
+        _finished = true;
+
+        StateText.Text = cancelled
+            ? LocalizationService.T("progress.finished_cancelled")
+            : errors > 0
+                ? LocalizationService.T("progress.finished_errors", ("count", errors))
+                : LocalizationService.T("progress.finished_success");
+
+        ResultPathText.Text = LocalizationService.T("progress.result", ("path", resultDir));
+        ResultPathText.ToolTip = resultDir;
+
+        PauseButton.IsEnabled = false;
+        PauseButton.Content = LocalizationService.T("progress.pause_button");
+        CancelButton.Visibility = Visibility.Collapsed;
+        CloseButton.Visibility = Visibility.Visible;
+        OpenResultButton.Visibility = Visibility.Visible;
+        CompactPauseButton.IsEnabled = false;
+        CompactPauseButton.Visibility = Visibility.Collapsed;
+        CompactOpenResultButton.Visibility = Visibility.Visible;
+        CompactCloseButton.Visibility = Visibility.Visible;
+        if (!cancelled)
+        {
+            CurrentBar.Value = 100;
+            CompactBar.Value = 100;
+            CurrentText.Text = LocalizationService.T("progress.current.percent", ("percent", 100));
+        }
+
+        if (_closeRequested) Close();
+    }
+
+    private void Pause_Click(object sender, RoutedEventArgs e)
+    {
+        if (_finished) return;
+
+        if (_processor.IsPaused)
+            _processor.Resume();
+        else
+            _processor.Pause();
+
+        UpdatePauseButtons();
+    }
+
+    private void UpdatePauseButtons()
+    {
+        var paused = _processor.IsPaused;
+        var text = LocalizationService.T(paused ? "progress.resume_button" : "progress.pause_button");
+        var tooltip = LocalizationService.T(paused ? "progress.resume_tooltip" : "progress.pause_tooltip");
+        PauseButton.Content = text;
+        PauseButton.ToolTip = tooltip;
+        CompactPauseButton.Content = text;
+        CompactPauseButton.ToolTip = tooltip;
+    }
+
+    private void Cancel_Click(object sender, RoutedEventArgs e)
+    {
+        if (_finished) return;
+
+        var answer = AppDialog.Show(this,
+            LocalizationService.T("progress.cancel_message"),
+            LocalizationService.T("progress.cancel_title"),
+            MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes) return;
+
+        PauseButton.IsEnabled = false;
+        CompactPauseButton.IsEnabled = false;
+        CancelButton.IsEnabled = false;
+        _processor.Cancel();
+    }
+
+    private void OpenResult_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (!Directory.Exists(_processor.ResultDir)) return;
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_processor.ResultDir)
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to open the result folder", ex);
+            AppDialog.Show(this, ex.Message, LocalizationService.T("common.error"),
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void TitleBarClose_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void Compact_Click(object sender, RoutedEventArgs e) => SetCompact(!_compact);
+
+    private void Expand_Click(object sender, RoutedEventArgs e) => SetCompact(false);
+
+    private void SetCompact(bool compact)
+    {
+        if (_compact == compact) return;
+
+        if (compact)
+        {
+            _normalState = WindowState;
+            var bounds = WindowState == WindowState.Normal
+                ? new Rect(Left, Top, ActualWidth, ActualHeight)
+                : RestoreBounds;
+            _normalWidth = bounds.Width > 0 ? bounds.Width : Width;
+            _normalHeight = bounds.Height > 0 ? bounds.Height : Height;
+            _normalMinWidth = MinWidth;
+            _normalMinHeight = MinHeight;
+
+            if (WindowState == WindowState.Maximized)
+                WindowState = WindowState.Normal;
+
+            MinWidth = 420;
+            MinHeight = 120;
+            Width = Math.Max(420, _normalWidth / 2);
+            Height = 150;
+            ProgressContentGrid.Visibility = Visibility.Collapsed;
+            CompactContent.Visibility = Visibility.Visible;
+            CompactPauseButton.Visibility = _finished ? Visibility.Collapsed : Visibility.Visible;
+            CompactOpenResultButton.Visibility = _finished ? Visibility.Visible : Visibility.Collapsed;
+            CompactCloseButton.Visibility = _finished ? Visibility.Visible : Visibility.Collapsed;
+            if (!_finished) UpdatePauseButtons();
+        }
+        else
+        {
+            ProgressContentGrid.Visibility = Visibility.Visible;
+            CompactContent.Visibility = Visibility.Collapsed;
+            MinWidth = _normalMinWidth;
+            MinHeight = _normalMinHeight;
+            Width = Math.Max(_normalMinWidth, _normalWidth);
+            Height = Math.Max(_normalMinHeight, _normalHeight);
+
+            if (_normalState == WindowState.Maximized)
+                WindowState = WindowState.Maximized;
+        }
+
+        _compact = compact;
+    }
+
+    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void Maximize_Click(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private async void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (_finished)
+        {
+            _closed = true;
+            return;
+        }
+
+        if (_closeRequested)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        var answer = AppDialog.Show(this,
+            LocalizationService.T("progress.close_message"),
+            LocalizationService.T("progress.close_title"),
+            MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        e.Cancel = true;
+        _closeRequested = true;
+        PauseButton.IsEnabled = false;
+        CompactPauseButton.IsEnabled = false;
+        CancelButton.IsEnabled = false;
+        _processor.Cancel();
+
+        try
+        {
+            if (_runTask is not null) await _runTask;
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Error while waiting for processing to stop", ex);
+        }
+
+        _finished = true;
+        _closed = true;
+        Close();
+    }
+
+    private void RunOnUi(Action action)
+    {
+        if (_closed || Dispatcher.HasShutdownStarted) return;
+        try
+        {
+            Dispatcher.Invoke(action);
+        }
+        catch (TaskCanceledException) { }
+        catch (InvalidOperationException) { }
+    }
+}

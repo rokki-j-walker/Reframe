@@ -1,0 +1,280 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+using WallLift.Models;
+using WallLift.Services;
+
+namespace WallLift.Views;
+
+public partial class AiSettingsPanel : UserControl
+{
+    private AppSettings _draft = new();
+    private CancellationTokenSource? _downloadCts;
+    private bool _closed;
+    private bool _isInline;
+
+    public AiSettingsPanel()
+    {
+        InitializeComponent();
+        Unloaded += (_, _) =>
+        {
+            _closed = true;
+            _downloadCts?.Cancel();
+        };
+    }
+
+    public bool IsInline
+    {
+        get => _isInline;
+        set
+        {
+            _isInline = value;
+            if (CloseButton is not null)
+                CloseButton.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            if (HeaderRow is not null)
+                HeaderRow.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            if (HeaderRowDefinition is not null)
+                HeaderRowDefinition.Height = value ? new GridLength(0) : new GridLength(40);
+            if (FooterRow is not null)
+                FooterRow.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            if (PanelBorder is not null)
+            {
+                PanelBorder.BorderThickness = value ? new Thickness(0) : new Thickness(1);
+                if (value)
+                    PanelBorder.Background = System.Windows.Media.Brushes.Transparent;
+                else
+                    PanelBorder.SetResourceReference(Border.BackgroundProperty, "AppSurfaceBrush");
+            }
+        }
+    }
+
+    public event EventHandler? Saved;
+    public event EventHandler? Cancelled;
+
+    public AppSettings Result => _draft;
+
+    public void LoadSettings(AppSettings settings)
+    {
+        _closed = false;
+        _draft = settings.Clone();
+
+        var models = new[]
+        {
+            "realesrgan-x4plus", "realesrnet-x4plus",
+            "realesrgan-x4plus-anime", "realesr-animevideov3",
+        }.ToList();
+        if (!string.IsNullOrWhiteSpace(_draft.AiModel) && !models.Contains(_draft.AiModel))
+            models.Add(_draft.AiModel);
+        ModelCombo.ItemsSource = models;
+        ModelCombo.SelectedItem = _draft.AiModel;
+
+        var scales = new[] { "2", "3", "4" }.ToList();
+        var scale = _draft.AiScale.ToString(CultureInfo.InvariantCulture);
+        if (!scales.Contains(scale)) scales.Add(scale);
+        ScaleCombo.ItemsSource = scales;
+        ScaleCombo.SelectedItem = scale;
+
+        AutoStyleCheck.IsChecked = _draft.AutoStyleAnalysis;
+
+        var gpus = GpuService.GetOptions().ToList();
+        if (!gpus.Any(g => g.Index == _draft.AiGpuId))
+            gpus.Add(new GpuOption { Index = _draft.AiGpuId, Name = $"GPU {_draft.AiGpuId}" });
+        GpuCombo.ItemsSource = gpus;
+        GpuCombo.SelectedItem = gpus.First(g => g.Index == _draft.AiGpuId);
+
+        var tiles = new[] { "0", "64", "96", "128", "160", "192", "256", "320", "384", "512" }.ToList();
+        var tile = _draft.AiTileSize.ToString(CultureInfo.InvariantCulture);
+        if (!tiles.Contains(tile)) tiles.Add(tile);
+        TileCombo.ItemsSource = tiles;
+        TileCombo.SelectedItem = tile;
+
+        var threads = new[] { "1:1:1", "1:2:1", "1:2:2", "2:2:2", "2:3:2" }.ToList();
+        if (!threads.Contains(_draft.AiThreadConfig)) threads.Add(_draft.AiThreadConfig);
+        ThreadCombo.ItemsSource = threads;
+        ThreadCombo.SelectedItem = _draft.AiThreadConfig;
+
+        var cooldowns = new[] { "0", "0.2", "0.5", "1", "2", "3", "5" }.ToList();
+        var cooldown = _draft.AiCooldownSeconds.ToString(CultureInfo.InvariantCulture);
+        if (!cooldowns.Contains(cooldown)) cooldowns.Add(cooldown);
+        CooldownCombo.ItemsSource = cooldowns;
+        CooldownCombo.SelectedItem = cooldown;
+
+        ExePathBox.Text = string.IsNullOrWhiteSpace(_draft.AiExePath)
+            ? (File.Exists(AiAssetsService.RealEsrganExe) ? AiAssetsService.RealEsrganExe : "")
+            : _draft.AiExePath;
+
+        DownloadPanel.Visibility = Visibility.Collapsed;
+        ValidationText.Text = "";
+        RefreshAssetStatus();
+        ContentScroll.ScrollToTop();
+    }
+
+    private Window? OwnerWindow => Window.GetWindow(this);
+
+    private void RefreshAssetStatus()
+    {
+        var exe = ExePathBox.Text.Trim();
+        var exeOk = !string.IsNullOrWhiteSpace(exe) && File.Exists(exe);
+        var modelsOk = exeOk && AiAssetsService.HasModelsFor(exe);
+        var clipOk = AiAssetsService.IsClipModelAvailable();
+        var styleOk = AiAssetsService.IsStyleAnalyzerAvailable();
+
+        AssetStatusText.Text = string.Join(Environment.NewLine, new[]
+        {
+            LocalizationService.T(exeOk && modelsOk ? "ai.status.realesrgan_ok" : "ai.status.realesrgan_missing"),
+            LocalizationService.T(clipOk ? "ai.status.clip_ok" : "ai.status.clip_missing"),
+            LocalizationService.T(styleOk ? "ai.status.style_ok" : "ai.status.style_missing"),
+        });
+    }
+
+    private void BrowseExe_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = LocalizationService.T("settings.dialog.choose_exe"),
+            Filter = "Real-ESRGAN|realesrgan-ncnn-vulkan.exe|EXE|*.exe",
+            CheckFileExists = true,
+        };
+        var owner = OwnerWindow;
+        var result = owner is null ? dialog.ShowDialog() : dialog.ShowDialog(owner);
+        if (result == true)
+        {
+            ExePathBox.Text = dialog.FileName;
+            RefreshAssetStatus();
+        }
+    }
+
+    private void Verify_Click(object sender, RoutedEventArgs e)
+    {
+        var report = AiAssetsService.VerifyAll();
+        var details = string.Join(Environment.NewLine, report.Messages);
+        var message = LocalizationService.T(report.Ok ? "assets.verify.ok" : "assets.verify.problems");
+        var title = LocalizationService.T("assets.verify.title");
+        AppDialog.Show(OwnerWindow, message, title, MessageBoxButton.OK,
+            report.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning, details);
+    }
+
+    private async void Download_Click(object sender, RoutedEventArgs e)
+    {
+        var includeStyle = AutoStyleCheck.IsChecked == true;
+        var needReal = !AiAssetsService.IsRealEsrganAvailable();
+        var needStyle = includeStyle && (!AiAssetsService.IsStyleAnalyzerAvailable() ||
+                                         !AiAssetsService.IsClipModelAvailable());
+
+        if (!needReal && !needStyle)
+        {
+            ShowInfo("ai.nothing_to_download");
+            return;
+        }
+
+        var size = (needReal ? 120_000_000L : 0) + (needStyle ? 200_000_000L + AiAssetsService.ClipDownloadSize : 0);
+        var text = LocalizationService.T("ai.download_confirm", ("size", FormatSize(size)));
+        var title = LocalizationService.T("assets.ai_components.title");
+        var answer = AppDialog.Show(OwnerWindow, text, title, MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes) return;
+
+        _downloadCts = new CancellationTokenSource();
+        SetBusy(true);
+        DownloadPanel.Visibility = Visibility.Visible;
+        DownloadProgressBar.Value = 0;
+        DownloadStatusText.Text = LocalizationService.T("assets.download.starting");
+
+        var progress = new Progress<AssetProgress>(p =>
+        {
+            if (_closed) return;
+            var percent = p.Total > 0 ? (int)Math.Clamp(p.Done * 100 / p.Total, 0, 100) : 0;
+            DownloadProgressBar.Value = percent;
+            DownloadStatusText.Text = LocalizationService.T("ai.downloading", ("percent", percent));
+        });
+
+        try
+        {
+            await AiAssetsService.DownloadMissingAsync(includeStyle, progress, _downloadCts.Token);
+            if (_closed) return;
+            ExePathBox.Text = AiAssetsService.RealEsrganExe;
+            RefreshAssetStatus();
+            ShowInfo("ai.download_done");
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_closed) DownloadStatusText.Text = LocalizationService.T("assets.download.cancelled");
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("AI assets download failed", ex);
+            if (!_closed)
+            {
+                var errorText = LocalizationService.T("assets.download.failed", ("error", ex.Message));
+                var errorTitle = LocalizationService.T("common.error");
+                AppDialog.Show(OwnerWindow, errorText, errorTitle, MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+        }
+        finally
+        {
+            _downloadCts?.Dispose();
+            _downloadCts = null;
+            if (!_closed) SetBusy(false);
+        }
+    }
+
+    private void ShowInfo(string key)
+    {
+        AppDialog.Show(OwnerWindow, LocalizationService.T(key),
+            LocalizationService.T("assets.ai_components.title"),
+            MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void SetBusy(bool busy)
+    {
+        VerifyButton.IsEnabled = !busy;
+        DownloadButton.IsEnabled = !busy;
+        ModelCombo.IsEnabled = !busy;
+        ScaleCombo.IsEnabled = !busy;
+        AutoStyleCheck.IsEnabled = !busy;
+        ExePathBox.IsEnabled = !busy;
+        GpuCombo.IsEnabled = !busy;
+        TileCombo.IsEnabled = !busy;
+        ThreadCombo.IsEnabled = !busy;
+        CooldownCombo.IsEnabled = !busy;
+    }
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes >= 1024L * 1024 * 1024)
+            return (bytes / (1024.0 * 1024 * 1024)).ToString("0.0", CultureInfo.InvariantCulture) + " GB";
+        return (bytes / (1024.0 * 1024)).ToString("0", CultureInfo.InvariantCulture) + " MB";
+    }
+
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        ApplyTo(_draft);
+        Saved?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ApplyTo(AppSettings target)
+    {
+        target.AiModel = ModelCombo.SelectedItem?.ToString() ?? target.AiModel;
+        if (int.TryParse(ScaleCombo.SelectedItem?.ToString(), out var scale)) target.AiScale = scale;
+        target.AutoStyleAnalysis = AutoStyleCheck.IsChecked == true;
+        if (GpuCombo.SelectedItem is GpuOption gpu) target.AiGpuId = gpu.Index;
+        if (int.TryParse(TileCombo.SelectedItem?.ToString(), out var tile)) target.AiTileSize = tile;
+        target.AiThreadConfig = ThreadCombo.SelectedItem?.ToString() ?? target.AiThreadConfig;
+        if (double.TryParse(CooldownCombo.SelectedItem?.ToString(), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var cooldown)) target.AiCooldownSeconds = cooldown;
+        target.AiExePath = ExePathBox.Text.Trim();
+    }
+
+    private void Cancel_Click(object sender, RoutedEventArgs e)
+    {
+        _downloadCts?.Cancel();
+        Cancelled?.Invoke(this, EventArgs.Empty);
+    }
+}

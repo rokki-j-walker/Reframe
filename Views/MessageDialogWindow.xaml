@@ -1,0 +1,64 @@
+<Window x:Class="WallLift.Views.MessageDialogWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Style="{StaticResource AppFixedWindow}"
+        Icon="/WallLift;component/Assets/walllift.ico"
+        Width="520" MaxHeight="720"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Background="{DynamicResource AppTitleBarBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                <materialDesign:PackIcon x:Name="DialogIcon" Width="18" Height="18"
+                                         VerticalAlignment="Center"
+                                         Foreground="{DynamicResource AppPrimaryBrush}" />
+                <TextBlock x:Name="DialogTitle" FontSize="13" FontWeight="SemiBold"
+                           VerticalAlignment="Center" Margin="8,0,0,0" />
+            </StackPanel>
+            <Button x:Name="CloseButton" Grid.Column="1" Style="{StaticResource TitleBarCloseButton}" Click="Close_Click"
+                    Margin="0,0,4,0"
+                    shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                <materialDesign:PackIcon Kind="WindowClose" Width="12" Height="12"
+                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+            </Button>
+        </Grid>
+
+        <StackPanel Grid.Row="1" Margin="20,16,20,4">
+            <TextBlock x:Name="MessageText" TextWrapping="Wrap" FontSize="13"
+                       Foreground="{DynamicResource AppOnSurfaceBrush}" LineHeight="19" />
+            <Border x:Name="DetailsBorder"
+                    Background="{DynamicResource AppSurfaceAltBrush}"
+                    BorderBrush="{DynamicResource AppOutlineBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="10"
+                    Margin="0,12,0,0"
+                    Visibility="Collapsed">
+                <ScrollViewer x:Name="DetailsScroll" MaxHeight="340"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <TextBlock x:Name="DetailsText" TextWrapping="Wrap" FontSize="12"
+                               Foreground="{DynamicResource AppOnSurfaceVariantBrush}" LineHeight="18" />
+                </ScrollViewer>
+            </Border>
+        </StackPanel>
+
+        <StackPanel x:Name="ButtonsPanel" Grid.Row="2" Orientation="Horizontal"
+                    HorizontalAlignment="Right" Margin="20,12,20,16" />
+    </Grid>
+</Window>

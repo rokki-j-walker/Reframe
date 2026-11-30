@@ -1,0 +1,59 @@
+<Window x:Class="WallLift.DesignWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+        xmlns:loc="clr-namespace:WallLift.Services"
+        Style="{StaticResource AppFixedWindow}"
+        Title="{loc:Loc settings.design.title}"
+        Icon="Assets/walllift.ico"
+        Width="440" Height="340" MinWidth="400" MinHeight="300"
+        ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Background="{DynamicResource AppTitleBarBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                <materialDesign:PackIcon Kind="Palette" Width="16" Height="16"
+                                         Foreground="{DynamicResource AppPrimaryBrush}" VerticalAlignment="Center" />
+                <TextBlock Text="{loc:Loc settings.design.title}" FontSize="13" FontWeight="SemiBold"
+                           VerticalAlignment="Center" Margin="8,0,0,0" />
+            </StackPanel>
+            <Button Grid.Column="1" Style="{StaticResource TitleBarCloseButton}" Click="Cancel_Click"
+                    Margin="0,0,6,0" ToolTip="{loc:Loc common.close}"
+                    AutomationProperties.Name="{loc:Loc common.close}">
+                <materialDesign:PackIcon Kind="WindowClose" Width="12" Height="12"
+                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+            </Button>
+        </Grid>
+
+        <StackPanel Grid.Row="1" Margin="16">
+            <TextBlock Text="{loc:Loc settings.design.section}" Style="{StaticResource SectionTitle}" FontSize="14" />
+            <RadioButton x:Name="SystemOption" GroupName="Appearance"
+                         Content="{loc:Loc settings.design.appearance_system}"
+                         Checked="Appearance_Changed" Margin="0,0,0,10" />
+            <RadioButton x:Name="LightOption" GroupName="Appearance"
+                         Content="{loc:Loc settings.design.appearance_light}"
+                         Checked="Appearance_Changed" Margin="0,0,0,10" />
+            <RadioButton x:Name="DarkOption" GroupName="Appearance"
+                         Content="{loc:Loc settings.design.appearance_dark}"
+                         Checked="Appearance_Changed" Margin="0,0,0,16" />
+            <TextBlock Text="{loc:Loc settings.design.apply_note}" Style="{StaticResource HintText}" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="16,0,16,16">
+            <Button Style="{StaticResource SecondaryButton}" Click="Cancel_Click" IsCancel="True"
+                    Content="{loc:Loc common.cancel}" Margin="0,0,8,0" />
+            <Button Style="{StaticResource PrimaryButton}" Click="Save_Click" IsDefault="True"
+                    Content="{loc:Loc common.save}" />
+        </StackPanel>
+    </Grid>
+</Window>

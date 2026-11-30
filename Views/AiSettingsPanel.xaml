@@ -1,0 +1,145 @@
+<UserControl x:Class="WallLift.Views.AiSettingsPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+             xmlns:loc="clr-namespace:WallLift.Services"
+             xmlns:controls="clr-namespace:WallLift.Controls"
+             xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework">
+
+    <Border x:Name="PanelBorder" Background="{DynamicResource AppSurfaceBrush}"
+            BorderBrush="{DynamicResource AppOutlineBrush}"
+            BorderThickness="1">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="HeaderRowDefinition" Height="40" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid x:Name="HeaderRow" Grid.Row="0" Background="{DynamicResource AppTitleBarBrush}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <materialDesign:PackIcon Kind="Tune" Width="16" Height="16"
+                                             Foreground="{DynamicResource AppPrimaryBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{loc:Loc settings.ai.dialog_title}" FontSize="13" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Margin="8,0,0,0" />
+                </StackPanel>
+                <Button x:Name="CloseButton" Grid.Column="1" Style="{StaticResource TitleBarCloseButton}" Click="Cancel_Click"
+                        Margin="0,0,4,0" ToolTip="{loc:Loc common.close}"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                        AutomationProperties.Name="{loc:Loc common.close}">
+                    <materialDesign:PackIcon Kind="WindowClose" Width="12" Height="12"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                </Button>
+            </Grid>
+
+            <ScrollViewer x:Name="ContentScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="0">
+                <StackPanel Margin="16,10,16,0">
+                    <TextBlock Text="{loc:Loc settings.ai.section}" Style="{StaticResource SectionTitle}" />
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="74" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="66" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{loc:Loc settings.ai.model}" Style="{StaticResource FieldLabel}" />
+                        <controls:AppComboBox x:Name="ModelCombo" Grid.Column="1" Style="{StaticResource AppComboBox}"
+                                              AutomationProperties.Name="{loc:Loc settings.ai.model}"
+                                              Margin="0,0,10,0" ToolTip="{loc:Loc settings.ai.model_tooltip}" />
+                        <TextBlock Grid.Column="2" Text="{loc:Loc settings.ai.scale}" Style="{StaticResource FieldLabel}" />
+                        <controls:AppComboBox x:Name="ScaleCombo" Grid.Column="3" Style="{StaticResource AppComboBox}"
+                                              AutomationProperties.Name="{loc:Loc settings.ai.scale}"
+                                              ToolTip="{loc:Loc settings.ai.scale_tooltip}" />
+                    </Grid>
+
+                    <CheckBox x:Name="AutoStyleCheck" Content="{loc:Loc settings.ai.auto_style}" Margin="0,0,0,8"
+                              ToolTip="{loc:Loc settings.ai.auto_style_tooltip}" />
+
+                    <TextBlock Text="{loc:Loc settings.ai.exe_path}" Style="{StaticResource FieldLabel}" Margin="0,0,0,4" />
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="ExePathBox" Style="{StaticResource AppTextBox}"
+                                 AutomationProperties.Name="{loc:Loc settings.ai.exe_path}"
+                                 ToolTip="{loc:Loc settings.ai.exe_path_tooltip}" />
+                        <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="32"
+                                Click="BrowseExe_Click" Margin="6,0,0,0" Content="{loc:Loc common.browse}" />
+                    </Grid>
+
+                    <TextBlock Text="{loc:Loc settings.ai_limit.section}" Style="{StaticResource SectionTitle}" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Text="{loc:Loc settings.ai_limit.gpu}" Style="{StaticResource FieldLabel}" Margin="0,0,0,4" />
+                        <TextBlock Grid.Column="1" Text="{loc:Loc settings.ai_limit.tile}"
+                                   Style="{StaticResource FieldLabel}" Margin="8,0,0,4" />
+                        <controls:AppComboBox x:Name="GpuCombo" Grid.Row="1" Style="{StaticResource AppComboBox}"
+                                              AutomationProperties.Name="{loc:Loc settings.ai_limit.gpu}"
+                                              Margin="0,0,4,8" ToolTip="{loc:Loc settings.ai_limit.gpu_tooltip}" />
+                        <controls:AppComboBox x:Name="TileCombo" Grid.Row="1" Grid.Column="1"
+                                              Style="{StaticResource AppComboBox}" Margin="8,0,0,8"
+                                              AutomationProperties.Name="{loc:Loc settings.ai_limit.tile}"
+                                              ToolTip="{loc:Loc settings.ai_limit.tile_tooltip}" />
+
+                        <TextBlock Grid.Row="2" Text="{loc:Loc settings.ai_limit.thread}"
+                                   Style="{StaticResource FieldLabel}" Margin="0,0,0,4" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{loc:Loc settings.ai_limit.cooldown}"
+                                   Style="{StaticResource FieldLabel}" Margin="8,0,0,4" />
+                        <controls:AppComboBox x:Name="ThreadCombo" Grid.Row="3" Style="{StaticResource AppComboBox}"
+                                              Margin="0,0,4,0" AutomationProperties.Name="{loc:Loc settings.ai_limit.thread}"
+                                              ToolTip="{loc:Loc settings.ai_limit.thread_tooltip}" />
+                        <controls:AppComboBox x:Name="CooldownCombo" Grid.Row="3" Grid.Column="1"
+                                              Style="{StaticResource AppComboBox}" Margin="8,0,0,0"
+                                              AutomationProperties.Name="{loc:Loc settings.ai_limit.cooldown}"
+                                              ToolTip="{loc:Loc settings.ai_limit.cooldown_tooltip}" />
+                    </Grid>
+
+                    <TextBlock Text="{loc:Loc ai.assets_status}" Style="{StaticResource SectionTitle}" Margin="0,12,0,8" />
+                    <TextBlock x:Name="AssetStatusText" Style="{StaticResource HintText}" Margin="0,0,0,8" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                        <Button x:Name="VerifyButton" Style="{StaticResource SecondaryButton}" Click="Verify_Click"
+                                Content="{loc:Loc settings.ai.verify_assets_button}" Margin="0,0,8,0" />
+                        <Button x:Name="DownloadButton" Style="{StaticResource SecondaryButton}" Click="Download_Click"
+                                Content="{loc:Loc ai.download_button}" />
+                    </StackPanel>
+                    <StackPanel x:Name="DownloadPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                        <TextBlock x:Name="DownloadStatusText" Style="{StaticResource HintText}" Margin="0,0,0,4" />
+                        <ProgressBar x:Name="DownloadProgressBar" Height="8" Minimum="0" Maximum="100" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <Grid x:Name="FooterRow" Grid.Row="2" Margin="16,8,16,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ValidationText" Style="{StaticResource HintText}"
+                           Foreground="{DynamicResource AppErrorBrush}" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button Style="{StaticResource SecondaryButton}" Click="Cancel_Click" IsCancel="True"
+                            Content="{loc:Loc common.cancel}" Margin="0,0,8,0" />
+                    <Button Style="{StaticResource PrimaryButton}" Click="Save_Click" IsDefault="True"
+                            Content="{loc:Loc common.save}" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>

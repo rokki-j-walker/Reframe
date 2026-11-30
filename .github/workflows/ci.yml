@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restore
+        run: dotnet restore WallLift.csproj
+
+      - name: Build
+        run: dotnet build WallLift.csproj -c Release --no-restore
+
+      - name: Test
+        run: dotnet test WallLift.Tests\WallLift.Tests.csproj -c Release
+
+      - name: Publish
+        run: dotnet publish WallLift.csproj -c Release -p:PublishProfile=win-x64 --no-restore
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WallLift-win-x64
+          path: bin/Release/net8.0-windows/publish/win-x64/
