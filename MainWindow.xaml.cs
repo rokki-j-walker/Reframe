@@ -6,6 +6,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Input;
+using System.Windows.Interop;
 using Microsoft.Win32;
 using WallLift.Models;
 using WallLift.Services;
@@ -45,6 +46,7 @@ public partial class MainWindow : Window
         };
         WindowChromeHelper.Attach(this);
         WindowPlacement.ApplyTestScreenIfRequested(this);
+        DpiChanged += (_, _) => ApplyWorkAreaLimits();
         PreviewKeyDown += MainWindow_PreviewKeyDown;
     }
 
@@ -178,6 +180,7 @@ public partial class MainWindow : Window
         UpdateMaximizeUi();
 
         RestoreWindowPlacement();
+        ApplyWorkAreaLimits();
 
         _initializing = false;
         UpdateContentWidth();
@@ -188,7 +191,9 @@ public partial class MainWindow : Window
     {
         if (MainContentGrid is null) return;
         var available = ActualWidth - 24;
-        MainContentGrid.Width = Math.Clamp(available, 600, 1540);
+        // Never force the content wider than the viewport: the ScrollViewer
+        // (VIS-13) must not need a horizontal scrollbar on small screens.
+        MainContentGrid.Width = Math.Clamp(available, Math.Min(600, available), 1540);
     }
 
     private void UpdateResponsiveLayout()
@@ -219,7 +224,6 @@ public partial class MainWindow : Window
         var height = Math.Max(MinHeight, _settings.WindowHeight);
         Width = Math.Min(width, Math.Max(MinWidth, SystemParameters.VirtualScreenWidth));
         Height = Math.Min(height, Math.Max(MinHeight, SystemParameters.VirtualScreenHeight));
-
         if (double.IsFinite(_settings.WindowLeft) && double.IsFinite(_settings.WindowTop))
         {
             var left = Math.Clamp(_settings.WindowLeft, SystemParameters.VirtualScreenLeft,
@@ -233,6 +237,67 @@ public partial class MainWindow : Window
 
         if (_settings.WindowMaximized)
             WindowState = WindowState.Maximized;
+    }
+
+    // Keep the window usable on small/hi-DPI screens: the minimum size never
+    // exceeds the work area of the current monitor, and the saved size and
+    // position are clamped into it (1366×768 @ 150% case, VIS-13).
+    private const double DesignMinWidth = 920;
+    private const double DesignMinHeight = 580;
+
+    /// <summary>
+    /// Pure clamp math for <see cref="ApplyWorkAreaLimits"/> so it can be unit
+    /// tested without a window handle.
+    /// </summary>
+    internal static (double MinWidth, double MinHeight, double Width, double Height, double Left, double Top)
+        ClampToWorkArea(double workLeft, double workTop, double workWidth, double workHeight,
+            double minWidth, double minHeight, double width, double height, double left, double top)
+    {
+        if (workWidth <= 0 || workHeight <= 0)
+            return (minWidth, minHeight, width, height, left, top);
+
+        var newMinWidth = Math.Min(minWidth, Math.Min(DesignMinWidth, Math.Max(640, workWidth)));
+        var newMinHeight = Math.Min(minHeight, Math.Min(DesignMinHeight, Math.Max(400, workHeight)));
+        newMinWidth = Math.Min(newMinWidth, workWidth);
+        newMinHeight = Math.Min(newMinHeight, workHeight);
+
+        if (width > workWidth) width = Math.Max(newMinWidth, workWidth);
+        if (height > workHeight) height = Math.Max(newMinHeight, workHeight);
+
+        var maxLeft = workLeft + workWidth - Math.Min(width, workWidth);
+        var maxTop = workTop + workHeight - Math.Min(height, workHeight);
+        left = Math.Clamp(left, workLeft, Math.Max(workLeft, maxLeft));
+        top = Math.Clamp(top, workTop, Math.Max(workTop, maxTop));
+
+        return (newMinWidth, newMinHeight, width, height, left, top);
+    }
+
+    private void ApplyWorkAreaLimits()
+    {
+        try
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            var work = WindowPlacement.GetWorkAreaDip(handle);
+            if (work.Width <= 0 || work.Height <= 0) return;
+
+            var (minW, minH, w, h, l, t) = ClampToWorkArea(
+                work.Left, work.Top, work.Width, work.Height,
+                MinWidth, MinHeight, Width, Height, Left, Top);
+
+            MinWidth = minW;
+            MinHeight = minH;
+
+            if (WindowState != WindowState.Normal) return;
+
+            Width = w;
+            Height = h;
+            Left = l;
+            Top = t;
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to apply work-area limits", ex);
+        }
     }
 
     private void LanguageCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)

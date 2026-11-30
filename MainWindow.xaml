@@ -95,7 +95,11 @@
         </Grid>
 
         <!-- Content -->
-        <Grid x:Name="MainContentGrid" Grid.Row="1" Margin="12" MaxWidth="1540" HorizontalAlignment="Center">
+        <ScrollViewer Grid.Row="1" x:Name="ContentScroll"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Auto"
+                      Focusable="False">
+            <Grid x:Name="MainContentGrid" Margin="12" MaxWidth="1540" HorizontalAlignment="Center">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -329,6 +333,7 @@
                             Content="{loc:Loc settings.buttons.start}" MinWidth="160" />
                 </StackPanel>
             </Grid>
-        </Grid>
+            </Grid>
+        </ScrollViewer>
     </Grid>
 </Window>

@@ -50,6 +50,47 @@ public static class WindowPlacement
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+    private const uint MonitorDefaultToNearest = 2;
+
+    /// <summary>
+    /// Work area of the monitor that hosts the window, converted to DIP.
+    /// Falls back to the primary work area when the handle is not ready.
+    /// </summary>
+    public static System.Windows.Rect GetWorkAreaDip(IntPtr hwnd)
+    {
+        try
+        {
+            if (hwnd != IntPtr.Zero)
+            {
+                var monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+                if (monitor != IntPtr.Zero)
+                {
+                    var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+                    if (GetMonitorInfo(monitor, ref info) &&
+                        info.Work.Right > info.Work.Left && info.Work.Bottom > info.Work.Top)
+                    {
+                        var scale = GetScale(monitor);
+                        if (scale <= 0) scale = 1;
+                        return new System.Windows.Rect(
+                            info.Work.Left / scale,
+                            info.Work.Top / scale,
+                            (info.Work.Right - info.Work.Left) / scale,
+                            (info.Work.Bottom - info.Work.Top) / scale);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to read the monitor work area", ex);
+        }
+
+        return SystemParameters.WorkArea;
+    }
+
     public static void ApplyTestScreenIfRequested(Window window)
     {
         var setting = Environment.GetEnvironmentVariable("WALLLIFT_TEST_SCREEN");
