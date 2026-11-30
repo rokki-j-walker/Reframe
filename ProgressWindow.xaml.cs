@@ -232,8 +232,8 @@ public partial class ProgressWindow : Window
         catch (Exception ex)
         {
             LogService.Error("Failed to open the result folder", ex);
-            AppDialog.Show(this, ex.Message, LocalizationService.T("common.error"),
-                MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDialog.Show(this, ErrorLocalizer.Describe(ex), LocalizationService.T("common.error"),
+                MessageBoxButton.OK, MessageBoxImage.Error, ErrorLocalizer.TechnicalDetails(ex));
         }
     }
 

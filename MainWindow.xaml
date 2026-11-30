@@ -10,7 +10,8 @@
         Title="{loc:Loc app.settings_title}"
         Icon="Assets/walllift.ico"
         Width="920" Height="580" MinWidth="920" MinHeight="580"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        Closing="Window_Closing">
 
     <Grid>
         <Grid.RowDefinitions>

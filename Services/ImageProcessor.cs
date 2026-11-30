@@ -271,7 +271,7 @@ public sealed class ImageProcessor
         {
             if (Token.IsCancellationRequested) return new ProcessResult { Status = "cancelled" };
             LogService.Error($"Failed to process {file}", ex);
-            return new ProcessResult { Status = "error", Error = ex.Message };
+            return new ProcessResult { Status = "error", Error = ErrorLocalizer.MessageOrKey(ex) };
         }
     }
 

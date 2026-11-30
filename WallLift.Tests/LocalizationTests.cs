@@ -51,6 +51,47 @@ public class LocalizationTests
         Assert.False(string.IsNullOrWhiteSpace(LocalizationService.T("common.close")));
     }
 
+    [Fact]
+    public void RussianUiHasNoTechnicalOkErrorPrefixes()
+    {
+        var ru = Load("ru");
+        foreach (var pair in ru)
+        {
+            Assert.DoesNotContain("OK:", pair.Value);
+            Assert.DoesNotContain("ERROR:", pair.Value);
+        }
+    }
+
+    [Fact]
+    public void AssetAndErrorKeysExistInBothLanguages()
+    {
+        var en = Load("en");
+        var ru = Load("ru");
+        string[] required =
+        {
+            "common.error_unexpected", "common.network_error",
+            "update.check_failed", "update.error.empty", "update.error.incomplete",
+            "assets.check.realesrgan_exe_ok", "assets.check.realesrgan_exe_missing",
+            "assets.check.clip_ok", "assets.check.style_version_mismatch",
+            "assets.error.verify_failed", "assets.error.download_empty",
+            "assets.error.archive_corrupt", "assets.error.archive_unsafe",
+        };
+        foreach (var key in required)
+        {
+            Assert.True(en.ContainsKey(key), "missing in en: " + key);
+            Assert.True(ru.ContainsKey(key), "missing in ru: " + key);
+        }
+    }
+
+    [Fact]
+    public void UserMessageExceptionRendersLocalized()
+    {
+        LocalizationService.Load("ru");
+        var ex = new UserMessageException("assets.error.download_empty");
+        Assert.Equal(LocalizationService.T("assets.error.download_empty"), ex.LocalizedMessage);
+        LocalizationService.Load("en");
+    }
+
     private static string[] Placeholders(string value)
         => Regex.Matches(value, @"\{([a-zA-Z0-9_]+)\}")
             .Select(m => m.Groups[1].Value)

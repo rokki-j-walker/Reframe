@@ -66,7 +66,8 @@ public partial class UpdateWindow : Window
         {
             LogService.Error("Update check failed", ex);
             StatusText.Text = LocalizationService.T("update.check_failed");
-            ErrorText.Text = ex.Message;
+            ErrorText.Text = ErrorLocalizer.Describe(ex);
+            ErrorText.ToolTip = ErrorLocalizer.TechnicalDetails(ex);
         }
     }
 
@@ -137,7 +138,8 @@ public partial class UpdateWindow : Window
         {
             LogService.Error("Update download failed", ex);
             StatusText.Text = LocalizationService.T("update.download_failed");
-            ErrorText.Text = ex.Message;
+            ErrorText.Text = ErrorLocalizer.Describe(ex);
+            ErrorText.ToolTip = ErrorLocalizer.TechnicalDetails(ex);
             DownloadButton.IsEnabled = true;
         }
         finally
@@ -154,9 +156,10 @@ public partial class UpdateWindow : Window
         if (!_signatureOk)
         {
             var warning = AppDialog.Show(this,
-                LocalizationService.T("update.unsigned_warning", ("error", _signatureError)),
+                LocalizationService.T("update.unsigned_warning"),
                 LocalizationService.T("settings.update.title"),
-                MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                string.IsNullOrWhiteSpace(_signatureError) ? null : _signatureError);
             if (warning != MessageBoxResult.Yes) return;
         }
 
@@ -177,7 +180,9 @@ public partial class UpdateWindow : Window
         catch (Exception ex)
         {
             LogService.Error("Failed to launch the installer", ex);
-            ErrorText.Text = LocalizationService.T("settings.update.launch_failed", ("error", ex.Message));
+            ErrorText.Text = LocalizationService.T("settings.update.launch_failed",
+                ("error", ErrorLocalizer.Describe(ex)));
+            ErrorText.ToolTip = ErrorLocalizer.TechnicalDetails(ex);
         }
     }
 

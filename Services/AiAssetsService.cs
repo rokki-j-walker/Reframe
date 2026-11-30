@@ -11,6 +11,15 @@ namespace WallLift.Services;
 
 public readonly record struct AssetProgress(long Done, long Total, string Stage);
 
+/// <summary>
+/// One verification line: a localization key plus technical arguments.
+/// <see cref="ToString"/> renders the current UI language.
+/// </summary>
+public readonly record struct AssetMessage(bool Ok, string Key, (string Key, object? Value)[] Args)
+{
+    public override string ToString() => LocalizationService.T(Key, Args);
+}
+
 public static class AiAssetsService
 {
     public const string RuntimeVersion = "v0.2.0";
@@ -97,26 +106,32 @@ public static class AiAssetsService
 
     public static bool IsStyleAnalyzerAvailable() => VerifyStyleAnalyzer().Ok;
 
-    public static (bool Ok, List<string> Messages) VerifyRealEsrgan()
+    private static AssetMessage Ok(string key, params (string Key, object? Value)[] args)
+        => new(true, key, args);
+
+    private static AssetMessage Bad(string key, params (string Key, object? Value)[] args)
+        => new(false, key, args);
+
+    public static (bool Ok, List<AssetMessage> Messages) VerifyRealEsrgan()
     {
-        var messages = new List<string>();
+        var messages = new List<AssetMessage>();
         var ok = true;
 
         if (!File.Exists(RealEsrganExe) || new FileInfo(RealEsrganExe).Length == 0)
         {
             ok = false;
-            messages.Add($"ERROR: Real-ESRGAN executable is missing: {RealEsrganExe}");
+            messages.Add(Bad("assets.check.realesrgan_exe_missing", ("path", RealEsrganExe)));
         }
         else
         {
-            messages.Add("OK: Real-ESRGAN executable");
+            messages.Add(Ok("assets.check.realesrgan_exe_ok"));
         }
 
         var modelsDir = Path.Combine(RealEsrganDir, "models");
         if (!Directory.Exists(modelsDir))
         {
             ok = false;
-            messages.Add($"ERROR: Real-ESRGAN models folder is missing: {modelsDir}");
+            messages.Add(Bad("assets.check.realesrgan_models_missing", ("path", modelsDir)));
         }
         else
         {
@@ -126,21 +141,21 @@ public static class AiAssetsService
                 if (!File.Exists(path) || new FileInfo(path).Length == 0)
                 {
                     ok = false;
-                    messages.Add($"ERROR: Real-ESRGAN model file is missing or empty: {path}");
+                    messages.Add(Bad("assets.check.realesrgan_model_missing", ("path", path)));
                 }
             }
-            if (ok) messages.Add("OK: Real-ESRGAN model files");
+            if (ok) messages.Add(Ok("assets.check.realesrgan_models_ok"));
         }
 
         return (ok, messages);
     }
 
-    public static (bool Ok, List<string> Messages) VerifyClip()
+    public static (bool Ok, List<AssetMessage> Messages) VerifyClip()
     {
-        var messages = new List<string>();
+        var messages = new List<AssetMessage>();
         var ok = true;
         if (!Directory.Exists(ClipModelDir))
-            return (false, new List<string> { $"ERROR: CLIP model folder is missing: {ClipModelDir}" });
+            return (false, new List<AssetMessage> { Bad("assets.check.clip_missing", ("path", ClipModelDir)) });
 
         foreach (var (name, expectedSize) in ClipFiles)
         {
@@ -148,32 +163,32 @@ public static class AiAssetsService
             if (!File.Exists(path) || new FileInfo(path).Length < (long)(expectedSize * 0.8))
             {
                 ok = false;
-                messages.Add($"ERROR: CLIP file is missing or incomplete: {path}");
+                messages.Add(Bad("assets.check.clip_file_missing", ("path", path)));
             }
         }
-        if (ok) messages.Add("OK: CLIP model files");
+        if (ok) messages.Add(Ok("assets.check.clip_ok"));
         return (ok, messages);
     }
 
-    public static (bool Ok, List<string> Messages) VerifyStyleAnalyzer()
+    public static (bool Ok, List<AssetMessage> Messages) VerifyStyleAnalyzer()
     {
-        var messages = new List<string>();
+        var messages = new List<AssetMessage>();
         var ok = true;
 
         if (!File.Exists(StyleAnalyzerExe) || new FileInfo(StyleAnalyzerExe).Length == 0)
         {
             ok = false;
-            messages.Add($"ERROR: style analyzer executable is missing: {StyleAnalyzerExe}");
+            messages.Add(Bad("assets.check.style_exe_missing", ("path", StyleAnalyzerExe)));
         }
         else
         {
-            messages.Add("OK: style analyzer executable");
+            messages.Add(Ok("assets.check.style_exe_ok"));
         }
 
         if (!File.Exists(StyleAnalyzerVersionFile))
         {
             ok = false;
-            messages.Add($"ERROR: style analyzer version file is missing: {StyleAnalyzerVersionFile}");
+            messages.Add(Bad("assets.check.style_version_missing", ("path", StyleAnalyzerVersionFile)));
         }
         else
         {
@@ -181,28 +196,32 @@ public static class AiAssetsService
             if (version != StyleAnalyzerVersion)
             {
                 ok = false;
-                messages.Add($"ERROR: style analyzer version mismatch: {version}, expected {StyleAnalyzerVersion}");
+                messages.Add(Bad("assets.check.style_version_mismatch",
+                    ("found", version), ("expected", StyleAnalyzerVersion)));
             }
             else
             {
-                messages.Add($"OK: style analyzer version {version}");
+                messages.Add(Ok("assets.check.style_version_ok", ("version", version)));
             }
         }
 
         return (ok, messages);
     }
 
-    public static (bool Ok, List<string> Messages) VerifyAll()
+    public static (bool Ok, List<AssetMessage> Messages) VerifyAll()
     {
         var real = VerifyRealEsrgan();
         var clip = VerifyClip();
         var style = VerifyStyleAnalyzer();
-        var messages = new List<string>();
+        var messages = new List<AssetMessage>();
         messages.AddRange(real.Messages);
         messages.AddRange(clip.Messages);
         messages.AddRange(style.Messages);
         return (real.Ok && clip.Ok && style.Ok, messages);
     }
+
+    private static string FormatReport(IEnumerable<AssetMessage> messages)
+        => string.Join(Environment.NewLine, messages.Select(m => m.ToString()));
 
     public static async Task DownloadMissingAsync(
         bool includeStyleAnalysis,
@@ -245,14 +264,14 @@ public static class AiAssetsService
             var exe = Directory.EnumerateFiles(runtimeDir, "realesrgan-ncnn-vulkan.exe", SearchOption.AllDirectories)
                 .FirstOrDefault();
             if (exe is null)
-                throw new FileNotFoundException("realesrgan-ncnn-vulkan.exe was not found in the runtime archive.");
+                throw new UserMessageException("assets.error.exe_not_in_archive");
 
             CopyDirectoryContents(Path.GetDirectoryName(exe)!, RealEsrganDir);
 
             var sourceModels = Directory.EnumerateDirectories(modelsDir, "models", SearchOption.AllDirectories)
                 .FirstOrDefault();
             if (sourceModels is null)
-                throw new DirectoryNotFoundException("The models folder was not found in the Real-ESRGAN models archive.");
+                throw new UserMessageException("assets.error.models_not_in_archive");
 
             var destinationModels = Path.Combine(RealEsrganDir, "models");
             if (Directory.Exists(destinationModels))
@@ -261,8 +280,8 @@ public static class AiAssetsService
 
             var verification = VerifyRealEsrgan();
             if (!verification.Ok)
-                throw new InvalidOperationException("Real-ESRGAN verification failed:" + Environment.NewLine +
-                                                    string.Join(Environment.NewLine, verification.Messages));
+                throw new UserMessageException("assets.error.verify_failed",
+                    ("report", FormatReport(verification.Messages)));
         }
         finally
         {
@@ -301,14 +320,14 @@ public static class AiAssetsService
                 token);
 
             if (!File.Exists(target) || new FileInfo(target).Length < (long)(expectedSize * 0.8))
-                throw new IOException($"CLIP file is incomplete: {fileName}");
+                throw new UserMessageException("assets.error.clip_incomplete", ("name", fileName));
             completedBefore += new FileInfo(target).Length;
         }
 
         var verification = VerifyClip();
         if (!verification.Ok)
-            throw new InvalidOperationException("CLIP verification failed:" + Environment.NewLine +
-                                                string.Join(Environment.NewLine, verification.Messages));
+            throw new UserMessageException("assets.error.verify_failed",
+                ("report", FormatReport(verification.Messages)));
     }
 
     public static async Task DownloadStyleAnalyzerAsync(IProgress<AssetProgress>? progress, CancellationToken token)
@@ -325,15 +344,15 @@ public static class AiAssetsService
             var exe = Directory.EnumerateFiles(tempDir, "walllift-style-analyzer.exe", SearchOption.AllDirectories)
                 .FirstOrDefault();
             if (exe is null)
-                throw new FileNotFoundException("walllift-style-analyzer.exe was not found in the archive.");
+                throw new UserMessageException("assets.error.style_exe_not_in_archive");
 
             CopyDirectoryContents(Path.GetDirectoryName(exe)!, StyleAnalyzerDir);
             File.WriteAllText(StyleAnalyzerVersionFile, StyleAnalyzerVersion);
 
             var verification = VerifyStyleAnalyzer();
             if (!verification.Ok)
-                throw new InvalidOperationException("Style analyzer verification failed:" + Environment.NewLine +
-                                                    string.Join(Environment.NewLine, verification.Messages));
+                throw new UserMessageException("assets.error.verify_failed",
+                    ("report", FormatReport(verification.Messages)));
         }
         finally
         {
@@ -372,9 +391,10 @@ public static class AiAssetsService
             }
 
             if (total > 0 && done != total)
-                throw new IOException($"Incomplete download: expected {total} bytes, got {done} bytes.");
+                throw new UserMessageException("assets.error.download_incomplete",
+                    ("expected", total), ("actual", done));
             if (done <= 0)
-                throw new IOException("Downloaded file is empty.");
+                throw new UserMessageException("assets.error.download_empty");
 
             File.Move(partPath, targetPath, true);
         }
@@ -386,13 +406,22 @@ public static class AiAssetsService
 
     private static void VerifyZipArchive(string path)
     {
-        if (!File.Exists(path)) throw new FileNotFoundException("Archive was not found.", path);
-        if (new FileInfo(path).Length <= 0) throw new IOException("Archive is empty: " + path);
-        using var archive = ZipFile.OpenRead(path);
-        foreach (var entry in archive.Entries)
+        if (!File.Exists(path))
+            throw new UserMessageException("assets.error.archive_missing", ("path", path));
+        if (new FileInfo(path).Length <= 0)
+            throw new UserMessageException("assets.error.archive_empty", ("path", path));
+        try
         {
-            // Touch the entry stream to force CRC validation of the central data.
-            using var stream = entry.Open();
+            using var archive = ZipFile.OpenRead(path);
+            foreach (var entry in archive.Entries)
+            {
+                // Touch the entry stream to force CRC validation of the central data.
+                using var stream = entry.Open();
+            }
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new UserMessageException("assets.error.archive_corrupt", ex, ("path", path));
         }
     }
 
@@ -408,7 +437,7 @@ public static class AiAssetsService
         {
             var destination = Path.GetFullPath(Path.Combine(destinationDir, entry.FullName));
             if (!destination.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                throw new IOException("Archive entry escapes the destination folder: " + entry.FullName);
+                throw new UserMessageException("assets.error.archive_unsafe", ("name", entry.FullName));
 
             if (string.IsNullOrEmpty(entry.Name))
             {

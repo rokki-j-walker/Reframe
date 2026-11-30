@@ -103,7 +103,7 @@ public static class UpdateChecker
         CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(info.DownloadUrl))
-            throw new InvalidOperationException("The release does not contain a Windows installer.");
+            throw new UserMessageException("update.no_installer");
 
         Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
         var partPath = destinationPath + ".part";
@@ -129,9 +129,11 @@ public static class UpdateChecker
                 }
             }
 
-            if (done <= 0) throw new IOException("Downloaded installer is empty.");
+            if (done <= 0)
+                throw new UserMessageException("update.error.empty");
             if (total > 0 && done != total)
-                throw new IOException($"Incomplete download: expected {total} bytes, got {done} bytes.");
+                throw new UserMessageException("update.error.incomplete",
+                    ("expected", total), ("actual", done));
 
             File.Move(partPath, destinationPath, true);
         }

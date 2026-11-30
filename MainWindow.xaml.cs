@@ -306,8 +306,10 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LogService.Error("Failed to open source folder", ex);
-            AppDialog.Show(this, LocalizationService.T("settings.dialog.open_folder_error", ("error", ex.Message)),
-                LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDialog.Show(this, LocalizationService.T("settings.dialog.open_folder_error",
+                    ("error", ErrorLocalizer.Describe(ex))),
+                LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Error,
+                ErrorLocalizer.TechnicalDetails(ex));
         }
     }
 
@@ -464,8 +466,8 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LogService.Error("Design dialog failed", ex);
-            AppDialog.Show(this, ex.Message, LocalizationService.T("common.error"),
-                MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDialog.Show(this, ErrorLocalizer.Describe(ex), LocalizationService.T("common.error"),
+                MessageBoxButton.OK, MessageBoxImage.Error, ErrorLocalizer.TechnicalDetails(ex));
         }
     }
 
@@ -650,8 +652,10 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LogService.Error("Output folder is not writable", ex);
-            AppDialog.Show(this, LocalizationService.T("settings.dialog.no_write", ("path", resultDir), ("error", ex.Message)),
-                LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDialog.Show(this, LocalizationService.T("settings.dialog.no_write",
+                    ("path", resultDir), ("error", ErrorLocalizer.Describe(ex))),
+                LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Error,
+                ErrorLocalizer.TechnicalDetails(ex));
             return;
         }
 
@@ -746,8 +750,10 @@ public partial class MainWindow : Window
             _busy = false;
             StartButton.IsEnabled = true;
             LogService.Error("Failed to start processing", ex);
-            AppDialog.Show(this, LocalizationService.T("settings.dialog.start_failed", ("error", ex.Message)),
-                LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDialog.Show(this, LocalizationService.T("settings.dialog.start_failed",
+                    ("error", ErrorLocalizer.Describe(ex))),
+                LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Error,
+                ErrorLocalizer.TechnicalDetails(ex));
         }
     }
 
@@ -841,8 +847,10 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LogService.Error("Failed to save settings", ex);
-            AppDialog.Show(this, LocalizationService.T("settings.dialog.save_warning_message", ("error", ex.Message)),
-                LocalizationService.T("settings.dialog.save_warning"), MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDialog.Show(this, LocalizationService.T("settings.dialog.save_warning_message",
+                    ("error", ErrorLocalizer.Describe(ex))),
+                LocalizationService.T("settings.dialog.save_warning"), MessageBoxButton.OK, MessageBoxImage.Error,
+                ErrorLocalizer.TechnicalDetails(ex));
         }
     }
 
@@ -862,12 +870,23 @@ public partial class MainWindow : Window
             }
             _settings.WindowMaximized = WindowState == WindowState.Maximized;
 
+            // Collect may fail on invalid fields; still persist program settings
+            // (window placement, language, theme) — never lose them on close.
             TryCollectSettings(showErrors: false, out var settings);
             SettingsStorage.SaveSettings(settings, saveProcessing: settings.SaveSettings);
         }
         catch (Exception ex)
         {
             LogService.Error("Failed to save settings on close", ex);
+            try
+            {
+                // Last resort: persist placement only.
+                SettingsStorage.SaveSettings(_settings, saveProcessing: false);
+            }
+            catch (Exception saveEx)
+            {
+                LogService.Error("Failed to save window placement on close", saveEx);
+            }
         }
     }
 }

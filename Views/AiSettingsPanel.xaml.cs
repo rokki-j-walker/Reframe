@@ -211,10 +211,11 @@ public partial class AiSettingsPanel : UserControl
             LogService.Error("AI assets download failed", ex);
             if (!_closed)
             {
-                var errorText = LocalizationService.T("assets.download.failed", ("error", ex.Message));
+                var errorText = LocalizationService.T("assets.download.failed",
+                    ("error", ErrorLocalizer.Describe(ex)));
                 var errorTitle = LocalizationService.T("common.error");
                 AppDialog.Show(OwnerWindow, errorText, errorTitle, MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+                    MessageBoxImage.Error, ErrorLocalizer.TechnicalDetails(ex));
             }
         }
         finally
