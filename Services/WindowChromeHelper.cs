@@ -122,6 +122,28 @@ public static class WindowChromeHelper
             SwpFrameChanged | SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate);
     }
 
+    public static void SetFixedSize(Window window, bool fixedSize)
+    {
+        try
+        {
+            var handle = new WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero) return;
+
+            var style = GetWindowLongPtr(handle, GwlStyle).ToInt64();
+            if (fixedSize)
+                style &= ~(WsThickFrame | WsMaximizeBox);
+            else
+                style |= (WsThickFrame | WsMaximizeBox);
+            SetWindowLongPtr(handle, GwlStyle, new IntPtr(style));
+            SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0,
+                SwpFrameChanged | SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate);
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to toggle fixed-size window flags", ex);
+        }
+    }
+
     private static IntPtr Hook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled,
         bool fixedSize, bool lockMaxSize, Window window)
     {

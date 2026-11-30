@@ -9,7 +9,7 @@ All notable changes to WallLift are documented here.
 - Single-instance activation with command-line path forwarding.
 - First-launch language selection.
 - SHA256/Authenticode verification for downloaded updates.
-- Compact progress mode (half width, pause, expand, open result/close).
+- Compact progress mode (half width, pause, expand, open result/close); fixed-size and 10 px lower in compact mode.
 - Custom app-styled dialogs; fixed-size native flags.
 - AI settings embedded in the main window when there is enough room.
 - GPU names, units and tooltips in AI settings.

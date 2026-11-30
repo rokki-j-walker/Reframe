@@ -263,10 +263,13 @@ public partial class ProgressWindow : Window
             if (WindowState == WindowState.Maximized)
                 WindowState = WindowState.Normal;
 
+            ResizeMode = ResizeMode.NoResize;
+            MaximizeButton.Visibility = Visibility.Collapsed;
             MinWidth = 420;
-            MinHeight = 120;
+            MinHeight = 110;
             Width = Math.Max(420, _normalWidth / 2);
-            Height = 150;
+            Height = 140;
+            WindowChromeHelper.SetFixedSize(this, true);
             ProgressContentGrid.Visibility = Visibility.Collapsed;
             CompactContent.Visibility = Visibility.Visible;
             CompactPauseButton.Visibility = _finished ? Visibility.Collapsed : Visibility.Visible;
@@ -276,6 +279,9 @@ public partial class ProgressWindow : Window
         }
         else
         {
+            ResizeMode = ResizeMode.CanResize;
+            MaximizeButton.Visibility = Visibility.Visible;
+            WindowChromeHelper.SetFixedSize(this, false);
             ProgressContentGrid.Visibility = Visibility.Visible;
             CompactContent.Visibility = Visibility.Collapsed;
             MinWidth = _normalMinWidth;

@@ -36,7 +36,8 @@
                     <materialDesign:PackIcon Kind="WindowMinimize" Width="12" Height="12"
                                              Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                 </Button>
-                <Button Style="{StaticResource TitleBarButton}" Click="Maximize_Click"
+                <Button x:Name="MaximizeButton" Style="{StaticResource TitleBarButton}" Click="Maximize_Click"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"
                         ToolTip="{loc:Loc titlebar.maximize}" AutomationProperties.Name="{loc:Loc titlebar.maximize}">
                     <materialDesign:PackIcon Kind="WindowMaximize" Width="12" Height="12"
                                              Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
