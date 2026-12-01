@@ -120,7 +120,18 @@
                                 Content="{loc:Loc ai.download_button}" />
                     </StackPanel>
                     <StackPanel x:Name="DownloadPanel" Visibility="Collapsed" Margin="0,8,0,0">
-                        <TextBlock x:Name="DownloadStatusText" Style="{StaticResource HintText}" Margin="0,0,0,4" />
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="DownloadStatusText" Style="{StaticResource HintText}" />
+                            <Button x:Name="CancelVerifyButton" Grid.Column="1"
+                                    Style="{StaticResource TextButton}" Click="CancelVerify_Click"
+                                    Visibility="Collapsed" Margin="8,0,0,0"
+                                    Content="{loc:Loc common.cancel}"
+                                    AutomationProperties.Name="{loc:Loc common.cancel}" />
+                        </Grid>
                         <ProgressBar x:Name="DownloadProgressBar" Height="8" Minimum="0" Maximum="100" />
                     </StackPanel>
                 </StackPanel>

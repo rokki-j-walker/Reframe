@@ -16,6 +16,7 @@ public partial class AiSettingsPanel : UserControl
 {
     private AppSettings _draft = new();
     private CancellationTokenSource? _downloadCts;
+    private CancellationTokenSource? _verifyCts;
     private bool _closed;
     private bool _isInline;
 
@@ -26,6 +27,7 @@ public partial class AiSettingsPanel : UserControl
         {
             _closed = true;
             _downloadCts?.Cancel();
+            _verifyCts?.Cancel();
         };
     }
 
@@ -153,14 +155,74 @@ public partial class AiSettingsPanel : UserControl
         }
     }
 
-    private void Verify_Click(object sender, RoutedEventArgs e)
+    private async void Verify_Click(object sender, RoutedEventArgs e)
     {
-        var report = AiAssetsService.VerifyAll();
-        var details = string.Join(Environment.NewLine, report.Messages);
-        var message = LocalizationService.T(report.Ok ? "assets.verify.ok" : "assets.verify.problems");
-        var title = LocalizationService.T("assets.verify.title");
-        AppDialog.Show(OwnerWindow, message, title, MessageBoxButton.OK,
-            report.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning, details);
+        // PERF-06: hashing ~1 GB on the UI thread froze the panel; run it in
+        // the background with progress and a cancel button.
+        if (_verifyCts is not null) return;
+
+        var exe = ExePathBox.Text.Trim();
+        _verifyCts = new CancellationTokenSource();
+        var token = _verifyCts.Token;
+        SetBusy(true);
+        DownloadPanel.Visibility = Visibility.Visible;
+        CancelVerifyButton.Visibility = Visibility.Visible;
+        DownloadProgressBar.Value = 0;
+        DownloadStatusText.Text = LocalizationService.T("ai.verifying");
+
+        try
+        {
+            var progress = new Progress<AssetProgress>(p =>
+            {
+                if (_closed) return;
+                // Total is unknown up front: show a file counter instead.
+                DownloadStatusText.Text = LocalizationService.T("ai.verifying_progress",
+                    ("count", p.Done));
+            });
+
+            var report = await Task.Run(
+                () => AiAssetsService.VerifyAll(exe, deep: true, progress, token), token);
+            if (_closed) return;
+
+            DownloadStatusText.Text = LocalizationService.T("ai.verify_done");
+            var details = string.Join(Environment.NewLine, report.Messages);
+            var message = LocalizationService.T(report.Ok ? "assets.verify.ok" : "assets.verify.problems");
+            var title = LocalizationService.T("assets.verify.title");
+            AppDialog.Show(OwnerWindow, message, title, MessageBoxButton.OK,
+                report.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning, details);
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_closed) DownloadStatusText.Text = LocalizationService.T("ai.verify_cancelled");
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("AI assets verification failed", ex);
+            if (!_closed)
+            {
+                DownloadStatusText.Text = LocalizationService.T("ai.verify_failed");
+                AppDialog.Show(OwnerWindow,
+                    LocalizationService.T("assets.download.failed", ("error", ErrorLocalizer.Describe(ex))),
+                    LocalizationService.T("common.error"), MessageBoxButton.OK,
+                    MessageBoxImage.Error, ErrorLocalizer.TechnicalDetails(ex));
+            }
+        }
+        finally
+        {
+            _verifyCts?.Dispose();
+            _verifyCts = null;
+            if (!_closed)
+            {
+                CancelVerifyButton.Visibility = Visibility.Collapsed;
+                SetBusy(false);
+            }
+        }
+    }
+
+    private void CancelVerify_Click(object sender, RoutedEventArgs e)
+    {
+        _verifyCts?.Cancel();
+        DownloadStatusText.Text = LocalizationService.T("ai.verify_cancelling");
     }
 
     private async void Download_Click(object sender, RoutedEventArgs e)

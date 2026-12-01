@@ -152,58 +152,100 @@ public static class AiAssetsService
     /// Hashing is skipped when <paramref name="deep"/> is false because the
     /// availability helpers run on every status refresh.
     /// </summary>
-    private static AssetMessage CheckArchive(string fileName, string url, bool deep)
+    private static AssetMessage CheckArchive(string fileName, string url, bool deep, VerifyCounter counter)
     {
         var expected = AssetIntegrity.ExpectedFor(fileName);
         var path = Path.Combine(RealEsrganDir, fileName);
         if (fileName == StyleAnalyzerAsset) path = Path.Combine(StyleAnalyzerDir, fileName);
 
-        if (!File.Exists(path))
+        if (!File.Exists(path) || !deep)
         {
-            // Not downloaded yet — nothing to verify, but say where it comes from.
+            // Not downloaded yet, or a quick pass — nothing to hash, but show
+            // where the file comes from and which checksum is pinned.
             return Ok("assets.check.source_pinned", ("name", fileName),
                 ("source", url), ("hash", expected ?? "?"));
         }
 
-        if (!deep)
-            return Ok("assets.check.source_pinned", ("name", fileName),
-                ("source", url), ("hash", expected ?? "?"));
-
+        counter.Step();
         if (AssetIntegrity.Verify(path, fileName, out _, out _))
             return Ok("assets.check.hash_ok", ("name", fileName), ("hash", expected ?? "?"));
 
         return Bad("assets.check.hash_bad", ("name", fileName), ("hash", expected ?? "?"));
     }
 
+    /// <summary>
+    /// Counts hashed files so the UI can show progress and cancel a deep
+    /// Verify (PERF-06). Cancellation throws through the verify methods.
+    /// </summary>
+    internal sealed class VerifyCounter
+    {
+        private readonly IProgress<AssetProgress>? _progress;
+        private readonly CancellationToken _token;
+        private int _done;
+
+        public VerifyCounter(IProgress<AssetProgress>? progress, CancellationToken token)
+        {
+            _progress = progress;
+            _token = token;
+        }
+
+        public void Step()
+        {
+            _token.ThrowIfCancellationRequested();
+            _done++;
+            _progress?.Report(new AssetProgress(_done, 0, "verify"));
+        }
+    }
+
     public static (bool Ok, List<AssetMessage> Messages) VerifyRealEsrgan(bool deep = true)
+        => VerifyRealEsrganCore(deep, null, new VerifyCounter(null, default));
+
+    internal static (bool Ok, List<AssetMessage> Messages) VerifyRealEsrganCore(
+        bool deep, string? exePath, VerifyCounter counter)
     {
         var messages = new List<AssetMessage>();
         var ok = true;
 
-        messages.Add(CheckArchive(RuntimeAsset, RuntimeUrl, deep));
-        messages.Add(CheckArchive(ModelsAsset, ModelsUrl, deep));
-        if (messages.Any(m => !m.Ok)) ok = false;
+        var isDefaultExe = string.IsNullOrWhiteSpace(exePath) ||
+            string.Equals(Path.GetFullPath(exePath), Path.GetFullPath(RealEsrganExe),
+                StringComparison.OrdinalIgnoreCase);
 
-        if (!File.Exists(RealEsrganExe) || new FileInfo(RealEsrganExe).Length == 0)
+        if (isDefaultExe)
         {
-            ok = false;
-            messages.Add(Bad("assets.check.realesrgan_exe_missing", ("path", RealEsrganExe)));
+            messages.Add(CheckArchive(RuntimeAsset, RuntimeUrl, deep, counter));
+            messages.Add(CheckArchive(ModelsAsset, ModelsUrl, deep, counter));
         }
         else
         {
-            messages.Add(Ok("assets.check.realesrgan_exe_ok"));
+            // AI-02: a custom executable lives outside our install folder, so
+            // report its path instead of the default archives.
+            messages.Add(Ok("assets.check.custom_exe", ("path", exePath)));
         }
+        if (messages.Any(m => !m.Ok)) ok = false;
 
-        var modelsDir = Path.Combine(RealEsrganDir, "models");
-        if (!Directory.Exists(modelsDir))
+        var exe = string.IsNullOrWhiteSpace(exePath) ? RealEsrganExe : exePath.Trim();
+        if (!File.Exists(exe) || new FileInfo(exe).Length == 0)
         {
             ok = false;
-            messages.Add(Bad("assets.check.realesrgan_models_missing", ("path", modelsDir)));
+            messages.Add(Bad("assets.check.realesrgan_exe_missing", ("path", exe)));
+        }
+        else
+        {
+            messages.Add(Ok("assets.check.realesrgan_exe_ok", ("path", exe)));
+        }
+
+        var exeDir = Path.GetDirectoryName(exe);
+        var modelsDir = string.IsNullOrEmpty(exeDir) ? null : Path.Combine(exeDir, "models");
+        if (modelsDir is null || !Directory.Exists(modelsDir))
+        {
+            ok = false;
+            messages.Add(Bad("assets.check.realesrgan_models_missing", ("path", modelsDir ?? exe)));
         }
         else
         {
             foreach (var file in RequiredModelFiles)
             {
+                counter.Step();
                 var path = Path.Combine(modelsDir, file);
                 if (!File.Exists(path) || new FileInfo(path).Length == 0)
                 {
@@ -218,6 +260,9 @@ public static class AiAssetsService
     }
 
     public static (bool Ok, List<AssetMessage> Messages) VerifyClip(bool deep = true)
+        => VerifyClipCore(deep, new VerifyCounter(null, default));
+
+    internal static (bool Ok, List<AssetMessage> Messages) VerifyClipCore(bool deep, VerifyCounter counter)
     {
         var messages = new List<AssetMessage>();
         var ok = true;
@@ -241,6 +286,7 @@ public static class AiAssetsService
                 continue;
             }
 
+            counter.Step();
             if (AssetIntegrity.Verify(path, name, out _, out _))
             {
                 messages.Add(Ok("assets.check.hash_ok", ("name", name),
@@ -258,11 +304,15 @@ public static class AiAssetsService
     }
 
     public static (bool Ok, List<AssetMessage> Messages) VerifyStyleAnalyzer(bool deep = true)
+        => VerifyStyleAnalyzerCore(deep, new VerifyCounter(null, default));
+
+    internal static (bool Ok, List<AssetMessage> Messages) VerifyStyleAnalyzerCore(
+        bool deep, VerifyCounter counter)
     {
         var messages = new List<AssetMessage>();
         var ok = true;
 
-        messages.Add(CheckArchive(StyleAnalyzerAsset, StyleAnalyzerUrl, deep));
+        messages.Add(CheckArchive(StyleAnalyzerAsset, StyleAnalyzerUrl, deep, counter));
         if (messages.Any(m => !m.Ok)) ok = false;
 
         if (!File.Exists(StyleAnalyzerExe) || new FileInfo(StyleAnalyzerExe).Length == 0)
@@ -298,11 +348,27 @@ public static class AiAssetsService
         return (ok, messages);
     }
 
-    public static (bool Ok, List<AssetMessage> Messages) VerifyAll()
+    /// <summary>
+    /// Full verification (deep hashes by default). Runs off the UI thread —
+    /// see <paramref name="progress"/> for per-file progress and
+    /// <paramref name="token"/> for cancellation (PERF-06).
+    /// <paramref name="exePath"/> lets the panel verify a custom executable
+    /// instead of the bundled default one (AI-02).
+    /// </summary>
+    public static (bool Ok, List<AssetMessage> Messages) VerifyAll(
+        string? exePath = null,
+        bool deep = true,
+        IProgress<AssetProgress>? progress = null,
+        CancellationToken token = default)
     {
-        var real = VerifyRealEsrgan();
-        var clip = VerifyClip();
-        var style = VerifyStyleAnalyzer();
+        var counter = new VerifyCounter(progress, token);
+        token.ThrowIfCancellationRequested();
+        var real = VerifyRealEsrganCore(deep, exePath, counter);
+        token.ThrowIfCancellationRequested();
+        var clip = VerifyClipCore(deep, counter);
+        token.ThrowIfCancellationRequested();
+        var style = VerifyStyleAnalyzerCore(deep, counter);
+
         var messages = new List<AssetMessage>();
         messages.AddRange(real.Messages);
         messages.AddRange(clip.Messages);
