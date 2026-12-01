@@ -93,7 +93,7 @@ public class ErrorSummaryLocalizationTests : IDisposable
     [Fact]
     public void RawFrameworkInvalidOperationExceptionIsNotUsedAsSummary()
     {
-        // LOC-03: a WPF/Skia message is English — it must not become the RU
+        // LOC-04: a WPF/Skia message is English — it must not become the RU
         // summary even though the exception type matches WallLift's own.
         LocalizationService.Load("ru");
         var summary = ErrorLocalizer.Summary(
@@ -102,6 +102,28 @@ public class ErrorSummaryLocalizationTests : IDisposable
         Assert.NotEqual("Index was outside the bounds of the array.", summary);
         Assert.Equal(LocalizationService.T("common.error_unexpected"), summary);
         LocalizationService.Load("en");
+    }
+
+    [Fact]
+    public void MarkedExceptionIsAlwaysUsedAsSummary()
+    {
+        // LOC-04: the marker guarantees the text came from WallLift — even
+        // one that is not (yet) part of the language pack must be shown.
+        LocalizationService.Load("ru");
+        var marker = new LocalizedMessageException("Нестандартное сообщение WallLift");
+
+        Assert.Equal("Нестандартное сообщение WallLift", ErrorLocalizer.Summary(marker));
+        // The marker is still an InvalidOperationException for existing catches.
+        Assert.IsAssignableFrom<InvalidOperationException>(marker);
+        LocalizationService.Load("en");
+    }
+
+    [Fact]
+    public void MarkedExceptionPassesThroughUserMessageBranch()
+    {
+        LocalizationService.Load("en");
+        var marker = new LocalizedMessageException("WallLift text");
+        Assert.Equal("WallLift text", ErrorLocalizer.Summary(marker));
     }
 
     [Fact]

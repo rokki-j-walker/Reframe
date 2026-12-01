@@ -290,7 +290,7 @@ public class ImageProcessorIntegrationTests
             };
 
             // ResultDir would resolve to the source folder itself (FUN-19).
-            Assert.Throws<InvalidOperationException>(() => new ImageProcessor(source, settings));
+            Assert.Throws<LocalizedMessageException>(() => new ImageProcessor(source, settings));
         }
         finally
         {

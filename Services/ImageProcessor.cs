@@ -84,7 +84,7 @@ public sealed class ImageProcessor
         ResultDir = GetResultDir();
 
         if (string.Equals(Path.GetFullPath(ResultDir), SourceDir, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(LocalizationService.T("processor.error.output_equals_source"));
+            throw new LocalizedMessageException(LocalizationService.T("processor.error.output_equals_source"));
 
         Directory.CreateDirectory(ResultDir);
         CleanupTempFiles();
@@ -150,7 +150,7 @@ public sealed class ImageProcessor
             : Settings.OutputFolderName.Trim();
 
         if (folder is "." or ".." || folder.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            throw new InvalidOperationException(LocalizationService.T("processor.error.invalid_output"));
+            throw new LocalizedMessageException(LocalizationService.T("processor.error.invalid_output"));
 
         var baseDir = string.IsNullOrWhiteSpace(Settings.OutputBaseDir) ? SourceDir : Settings.OutputBaseDir!;
         var basePath = Path.GetFullPath(baseDir);
@@ -158,7 +158,7 @@ public sealed class ImageProcessor
         var prefix = basePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                      + Path.DirectorySeparatorChar;
         if (!result.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(LocalizationService.T("processor.error.invalid_output"));
+            throw new LocalizedMessageException(LocalizationService.T("processor.error.invalid_output"));
         return result;
     }
 
@@ -521,7 +521,7 @@ public sealed class ImageProcessor
                             throw new InvalidOperationException(
                                 LocalizationService.T("processor.error.ai_decode"));
                         if ((long)aiSize.Value.Width * aiSize.Value.Height > MaxPixels)
-                            throw new InvalidOperationException(LocalizationService.T("processor.error.too_large",
+                            throw new LocalizedMessageException(LocalizationService.T("processor.error.too_large",
                                 ("width", aiSize.Value.Width), ("height", aiSize.Value.Height)));
 
                         // PERF-07: release the decoded source before
@@ -533,10 +533,10 @@ public sealed class ImageProcessor
                         decoded.Dispose();
 
                         using var aiBitmap = SKBitmap.Decode(aiPath)
-                            ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_decode"));
+                            ?? throw new LocalizedMessageException(LocalizationService.T("processor.error.ai_decode"));
                         resized = aiBitmap.Resize(new SKImageInfo(newWidth, newHeight),
                             new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
-                            ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_resize"));
+                            ?? throw new LocalizedMessageException(LocalizationService.T("processor.error.ai_resize"));
                     }
                     catch (OperationCanceledException)
                     {
@@ -613,7 +613,7 @@ public sealed class ImageProcessor
 
             using var finalBitmap = sourceForResize.Resize(new SKImageInfo(newWidth, newHeight),
                 new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
-                ?? throw new InvalidOperationException(LocalizationService.T("processor.error.resize"));
+                ?? throw new LocalizedMessageException(LocalizationService.T("processor.error.resize"));
 
             var outputFormat = GetOutputFormat(file);
             var outputExtension = GetOutputExtension(file, outputFormat);
@@ -752,7 +752,7 @@ public sealed class ImageProcessor
             }, format == "png" ? 100 : Settings.JpegQuality);
 
             if (data is null)
-                throw new InvalidOperationException(LocalizationService.T("processor.error.encode",
+                throw new LocalizedMessageException(LocalizationService.T("processor.error.encode",
                     ("format", format.ToUpperInvariant())));
             var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
             try
@@ -856,7 +856,7 @@ public sealed class ImageProcessor
                 var info = new SKImageInfo(codec.Info.Width, codec.Info.Height,
                     SKColorType.Bgra8888, SKAlphaType.Premul);
                 if ((long)info.Width * info.Height > MaxPixels)
-                    throw new InvalidOperationException(LocalizationService.T("processor.error.too_large",
+                    throw new LocalizedMessageException(LocalizationService.T("processor.error.too_large",
                         ("width", info.Width), ("height", info.Height)));
                 var candidate = new SKBitmap(info);
                 var result = codec.GetPixels(info, candidate.GetPixels());
@@ -880,14 +880,14 @@ public sealed class ImageProcessor
                 bitmap = DecodeWithWpf(file);
 
             if (bitmap is null)
-                throw new InvalidOperationException(LocalizationService.T("processor.error.decode"));
+                throw new LocalizedMessageException(LocalizationService.T("processor.error.decode"));
 
             if ((long)bitmap.Width * bitmap.Height > MaxPixels)
             {
                 var width = bitmap.Width;
                 var height = bitmap.Height;
                 bitmap.Dispose();
-                throw new InvalidOperationException(LocalizationService.T("processor.error.too_large",
+                throw new LocalizedMessageException(LocalizationService.T("processor.error.too_large",
                     ("width", width), ("height", height)));
             }
         }
@@ -977,7 +977,7 @@ public sealed class ImageProcessor
             var inputForAi = Path.Combine(tempDir, "input.png");
             using (var image = SKImage.FromBitmap(source))
             using (var data = image.Encode(SKEncodedImageFormat.Png, 100)
-                              ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_input")))
+                              ?? throw new LocalizedMessageException(LocalizationService.T("processor.error.ai_input")))
             using (var stream = new FileStream(inputForAi, FileMode.Create, FileAccess.Write, FileShare.None))
             {
                 data.SaveTo(stream);
@@ -1037,11 +1037,11 @@ public sealed class ImageProcessor
 
             if (!File.Exists(outputFromAi) || new FileInfo(outputFromAi).Length == 0)
             {
-                throw new InvalidOperationException(LocalizationService.T("processor.realesrgan_failed",
+                throw new LocalizedMessageException(LocalizationService.T("processor.realesrgan_failed",
                     ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr)));
             }
 
-            throw new InvalidOperationException(LocalizationService.T("processor.realesrgan_no_output",
+            throw new LocalizedMessageException(LocalizationService.T("processor.realesrgan_no_output",
                 ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr)));
         }
         finally
@@ -1140,7 +1140,7 @@ public sealed class ImageProcessor
         var commandLine = executable + " " + string.Join(" ", psi.ArgumentList.Select(Quote));
         ProcessErrorMode.SuppressDialogs();
         using var process = Process.Start(psi)
-            ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_start"));
+            ?? throw new LocalizedMessageException(LocalizationService.T("processor.error.ai_start"));
         var stdoutTask = process.StandardOutput.ReadToEndAsync(Token);
         var stderrTask = process.StandardError.ReadToEndAsync(Token);
 
