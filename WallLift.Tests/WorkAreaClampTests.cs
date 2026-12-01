@@ -1,4 +1,5 @@
 using WallLift;
+using WallLift.Services;
 using Xunit;
 
 namespace WallLift.Tests;
@@ -97,5 +98,57 @@ public class WorkAreaClampTests
         Assert.True(result.Left + result.Width <= 0 + 0.5,
             $"right edge {result.Left + result.Width}");
         Assert.Equal(40, result.Top);
+    }
+
+    // ---- VIS-16: generic window fitting ----
+
+    [Fact]
+    public void FitSize_ShrinksTallWindowToWorkArea()
+    {
+        // 1366×768 @150% → work area 910×485 DIP; AI Settings is 560×580.
+        var (width, height) = WindowPlacement.FitSize(910, 485, 560, 580, 12);
+        Assert.Equal(560, width);
+        Assert.Equal(473, height);
+    }
+
+    [Fact]
+    public void FitSize_ShrinksWideWindowToo()
+    {
+        // A 1400-wide dialog on a 910-wide work area must be narrowed.
+        var (width, height) = WindowPlacement.FitSize(910, 485, 1400, 400, 12);
+        Assert.Equal(898, width);
+        Assert.Equal(400, height);
+    }
+
+    [Fact]
+    public void FitSize_KeepsDesignSizeOnBigScreen()
+    {
+        var (width, height) = WindowPlacement.FitSize(2560, 1400, 560, 580, 12);
+        Assert.Equal(560, width);
+        Assert.Equal(580, height);
+    }
+
+    [Theory]
+    [InlineData(910, 485, 100, 50)]   // degenerate work area
+    [InlineData(0, 0, 560, 580)]
+    [InlineData(-10, -10, 560, 580)]
+    public void FitSize_NeverGoesNegative(double workW, double workH, double designW, double designH)
+    {
+        var (width, height) = WindowPlacement.FitSize(workW, workH, designW, designH, 12);
+        Assert.True(width >= 0, $"width {width}");
+        Assert.True(height >= 0, $"height {height}");
+    }
+
+    [Fact]
+    public void FitSize_AlwaysLeavesAMargin()
+    {
+        // Exact-fit work area still leaves the requested margin.
+        var (width, height) = WindowPlacement.FitSize(572, 592, 560, 580, 12);
+        Assert.Equal(560, width);
+        Assert.Equal(580, height);
+
+        var tight = WindowPlacement.FitSize(572, 592, 560, 580, 40);
+        Assert.Equal(532, tight.Width);
+        Assert.Equal(552, tight.Height);
     }
 }

@@ -18,6 +18,10 @@ public partial class MessageDialogWindow : Window
     {
         InitializeComponent();
         WindowChromeHelper.Attach(this, fixedSize: true, lockMaxSize: false);
+        // VIS-16: bound the scrollable body so the dialog (SizeToContent=Height)
+        // never grows taller than the monitor's work area at 150%.
+        SourceInitialized += (_, _) => ApplyBodyHeightLimit();
+        Loaded += (_, _) => ApplyBodyHeightLimit();
 
         CloseButton.ToolTip = LocalizationService.T("common.close");
         System.Windows.Automation.AutomationProperties.SetName(CloseButton, LocalizationService.T("common.close"));
@@ -37,6 +41,38 @@ public partial class MessageDialogWindow : Window
     }
 
     public MessageBoxResult Result { get; private set; } = MessageBoxResult.OK;
+
+    /// <summary>
+    /// VIS-16: the dialog sizes to content, so a long Verify report could grow
+    /// taller than the monitor. Cap the scrollable body to the work area minus
+    /// the fixed title bar and button row.
+    /// </summary>
+    private void ApplyBodyHeightLimit()
+    {
+        try
+        {
+            var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            if (handle == IntPtr.Zero) return;
+
+            var work = WindowPlacement.GetWorkAreaDip(handle);
+            if (work.Height <= 0) return;
+
+            const double margin = 12;
+            const double titleBar = 40;
+            var buttons = Math.Max(40, ButtonsPanel.ActualHeight) + 28; // margins 12+16
+            var bodyMax = work.Height - margin - titleBar - buttons;
+
+            if (bodyMax >= 160)
+            {
+                BodyScroll.MaxHeight = bodyMax;
+                MaxHeight = work.Height - margin;
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to limit the dialog height to the work area", ex);
+        }
+    }
 
     private void ConfigureIcon(MessageBoxImage image)
     {

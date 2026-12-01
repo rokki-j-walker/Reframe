@@ -32,6 +32,9 @@ public partial class ProgressWindow : Window
         InitializeComponent();
         WindowChromeHelper.Attach(this);
         WindowPlacement.ApplyTestScreenIfRequested(this);
+        // VIS-16: clamp the design size to the monitor's work area; for small
+        // batches ApplyAdaptiveHeight shrinks it further on Loaded.
+        SourceInitialized += (_, _) => WindowPlacement.FitToWorkArea(this);
 
         var sourceDir = selectedFiles.Count > 0
             ? Path.GetDirectoryName(selectedFiles[0]) ?? folder
@@ -101,14 +104,17 @@ public partial class ProgressWindow : Window
     /// </summary>
     private void ApplyAdaptiveHeight()
     {
+        // Re-fit first (VIS-16): the work area may be smaller than 420 DIP.
+        WindowPlacement.FitToWorkArea(this);
+
         var total = _processor.Stats.TotalCount;
         if (total <= 0 || total > 3) return;
         if (WindowState != WindowState.Normal) return;
 
         _normalMinHeight = 360;
-        MinHeight = 360;
-        Height = 420;
-        _normalHeight = 420;
+        MinHeight = Math.Min(360, Height);
+        Height = Math.Min(420, Height);
+        _normalHeight = Height;
         UpdateContentWidth();
     }
 

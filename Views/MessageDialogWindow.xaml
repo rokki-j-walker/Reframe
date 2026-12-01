@@ -38,25 +38,25 @@
             </Button>
         </Grid>
 
-        <StackPanel Grid.Row="1" Margin="20,16,20,4">
-            <TextBlock x:Name="MessageText" TextWrapping="Wrap" FontSize="13"
-                       Foreground="{DynamicResource AppOnSurfaceBrush}" LineHeight="19" />
-            <Border x:Name="DetailsBorder"
-                    Background="{DynamicResource AppSurfaceAltBrush}"
-                    BorderBrush="{DynamicResource AppOutlineBrush}"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="10"
-                    Margin="0,12,0,0"
-                    Visibility="Collapsed">
-                <ScrollViewer x:Name="DetailsScroll" MaxHeight="340"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="BodyScroll" Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="20,16,20,4">
+                <TextBlock x:Name="MessageText" TextWrapping="Wrap" FontSize="13"
+                           Foreground="{DynamicResource AppOnSurfaceBrush}" LineHeight="19" />
+                <Border x:Name="DetailsBorder"
+                        Background="{DynamicResource AppSurfaceAltBrush}"
+                        BorderBrush="{DynamicResource AppOutlineBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10"
+                        Margin="0,12,0,0"
+                        Visibility="Collapsed">
                     <TextBlock x:Name="DetailsText" TextWrapping="Wrap" FontSize="12"
                                Foreground="{DynamicResource AppOnSurfaceVariantBrush}" LineHeight="18" />
-                </ScrollViewer>
-            </Border>
-        </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
 
         <StackPanel x:Name="ButtonsPanel" Grid.Row="2" Orientation="Horizontal"
                     HorizontalAlignment="Right" Margin="20,12,20,16" />

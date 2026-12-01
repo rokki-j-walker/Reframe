@@ -91,6 +91,53 @@ public static class WindowPlacement
         return SystemParameters.WorkArea;
     }
 
+    /// <summary>
+    /// Pure geometry for <see cref="FitToWorkArea"/>: shrink a design size so
+    /// it fits the work area with a margin (VIS-16). Never returns a size
+    /// larger than the design, and never negative.
+    /// </summary>
+    internal static (double Width, double Height) FitSize(
+        double workWidth, double workHeight, double designWidth, double designHeight, double margin)
+    {
+        var width = Math.Max(0, Math.Min(designWidth, workWidth - margin));
+        var height = Math.Max(0, Math.Min(designHeight, workHeight - margin));
+        return (width, height);
+    }
+
+    /// <summary>
+    /// Shrink a (usually fixed-size) window so it fits the work area of the
+    /// monitor hosting it. Call after the handle exists, e.g. on
+    /// <c>SourceInitialized</c> or <c>Loaded</c>.
+    /// </summary>
+    public static void FitToWorkArea(Window window, double margin = 12)
+    {
+        try
+        {
+            var handle = new WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero) return;
+
+            var work = GetWorkAreaDip(handle);
+            if (work.Width <= 0 || work.Height <= 0) return;
+
+            var designWidth = double.IsNaN(window.Width) ? 0 : window.Width;
+            var designHeight = double.IsNaN(window.Height) ? 0 : window.Height;
+            if (designWidth <= 0 || designHeight <= 0) return;
+
+            var (width, height) = FitSize(work.Width, work.Height, designWidth, designHeight, margin);
+            if (width <= 0 || height <= 0) return;
+
+            // Relax the minimum first, otherwise WPF keeps the old minimum.
+            if (window.MinWidth > width) window.MinWidth = width;
+            if (window.MinHeight > height) window.MinHeight = height;
+            window.Width = width;
+            window.Height = height;
+        }
+        catch (Exception ex)
+        {
+            LogService.Error($"Failed to fit window {window.GetType().Name} to the work area", ex);
+        }
+    }
+
     public static void ApplyTestScreenIfRequested(Window window)
     {
         var setting = Environment.GetEnvironmentVariable("WALLLIFT_TEST_SCREEN");
