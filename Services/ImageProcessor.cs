@@ -518,7 +518,9 @@ public sealed class ImageProcessor
 
                         // PERF-07: release the decoded source before
                         // allocating the (much larger) AI output — the two
-                        // are never needed at the same time.
+                        // are never needed at the same time. `using var
+                        // decoded` disposes again at the end, which SkiaSharp
+                        // treats as a no-op on an already-released handle.
                         inputReleased = true;
                         decoded.Dispose();
 
@@ -536,9 +538,9 @@ public sealed class ImageProcessor
                     catch (Exception ex)
                     {
                         resized?.Dispose();
-                        // The source may be gone — re-read it before the
-                        // standard resize path below.
-                        if (inputReleased) inputReleased = false;
+                        // REL-16: keep inputReleased as-is — the source really
+                        // was disposed above, and the standard-resize path
+                        // below re-reads it when the flag stays true.
                         LogService.Error($"AI output unusable for {file}; falling back to standard resize", ex);
                         aiFallbackReason = ErrorLocalizer.Summary(ex);
                         aiFallbackDetail = ErrorLocalizer.TechnicalDetails(ex);
@@ -589,8 +591,8 @@ public sealed class ImageProcessor
             CurrentProgressChanged?.Invoke(55, resizeStatus);
         }
 
-        // PERF-07: the source was released for the AI output path; re-read it
-        // only when we actually reach the standard resize (rare fallback).
+        // REL-16: the source may have been released for the AI output path;
+        // re-read it in that case instead of touching a disposed bitmap.
         SKBitmap? reloaded = null;
         try
         {
