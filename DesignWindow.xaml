@@ -50,9 +50,9 @@
         </StackPanel>
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="16,0,16,16">
-            <Button Style="{StaticResource SecondaryButton}" Click="Cancel_Click" IsCancel="True"
+            <Button x:Name="CancelButton" Style="{StaticResource SecondaryButton}" Click="Cancel_Click" IsCancel="True"
                     Content="{loc:Loc common.cancel}" Margin="0,0,8,0" />
-            <Button Style="{StaticResource PrimaryButton}" Click="Save_Click" IsDefault="True"
+            <Button x:Name="SaveButton" Style="{StaticResource PrimaryButton}" Click="Save_Click" IsDefault="True"
                     Content="{loc:Loc common.save}" />
         </StackPanel>
     </Grid>

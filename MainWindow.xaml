@@ -50,7 +50,7 @@
                         </DataTemplate>
                     </controls:AppComboBox.ItemTemplate>
                 </controls:AppComboBox>
-                <Button Style="{StaticResource TitleBarTextButton}" Click="Design_Click"
+                <Button x:Name="DesignButton" Style="{StaticResource TitleBarTextButton}" Click="Design_Click"
                         ToolTip="{loc:Loc titlebar.design_tooltip}"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True"
                         AutomationProperties.Name="{loc:Loc titlebar.design}">
@@ -61,7 +61,7 @@
                         <TextBlock Text="{loc:Loc titlebar.design}" Margin="6,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <Button Style="{StaticResource TitleBarTextButton}" Click="Update_Click"
+                <Button x:Name="UpdateButton" Style="{StaticResource TitleBarTextButton}" Click="Update_Click"
                         ToolTip="{loc:Loc titlebar.update_tooltip}"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True"
                         AutomationProperties.Name="{loc:Loc titlebar.update}">
@@ -203,6 +203,7 @@
                                   IsChecked="True" Margin="0,0,0,6" />
                         <Button Style="{StaticResource TextButton}" Click="OpenSettingsFolder_Click"
                                 HorizontalAlignment="Left"
+                                AutomationProperties.Name="{loc:Loc settings.program.open_settings_button}"
                                 ToolTip="{loc:Loc settings.program.open_settings_tooltip}">
                             <StackPanel Orientation="Horizontal">
                                 <materialDesign:PackIcon Kind="Cog" Width="14" Height="14" VerticalAlignment="Center"

@@ -29,6 +29,9 @@ installer/Output/
 *.log
 *.pdb
 
+# UI matrix run output (baseline is committed)
+tests/ui-matrix-output/
+
 # OS files
 Thumbs.db
 Desktop.ini
