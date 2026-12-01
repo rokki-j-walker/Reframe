@@ -9,7 +9,14 @@ namespace WallLift.Services;
 public static class SingleInstanceService
 {
     public const string MutexName = "WallLift.SingleInstance.7D2F1B7C";
-    private const string PipeName = "WallLift.Activate.7D2F1B7C";
+    internal const string PipeName = "WallLift.Activate.7D2F1B7C";
+
+    /// <summary>
+    /// REL-15: a client that connects and then says nothing must not block the
+    /// listener forever — the connection is dropped after this delay so the
+    /// next activation can be served.
+    /// </summary>
+    internal static TimeSpan ReadTimeout = TimeSpan.FromSeconds(5);
 
     public static async Task<bool> NotifyExistingAsync(string[] args, CancellationToken token)
     {
@@ -37,16 +44,28 @@ public static class SingleInstanceService
                 await using var server = new NamedPipeServerStream(
                     PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
                 await server.WaitForConnectionAsync(token);
+
+                // REL-15: bound the read so a stalled client cannot pin this
+                // listener; the pipe is closed on timeout by the using below.
+                using var readCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                readCts.CancelAfter(ReadTimeout);
+
                 using var reader = new System.IO.StreamReader(server);
-                var text = await reader.ReadLineAsync();
+                var text = await reader.ReadLineAsync(readCts.Token);
                 var args = string.IsNullOrWhiteSpace(text)
                     ? Array.Empty<string>()
                     : text.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToArray();
                 onActivate(args);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 return;
+            }
+            catch (OperationCanceledException)
+            {
+                // REL-15: read timeout — drop this connection and listen again.
+                LogService.Warning("Single-instance pipe read timed out; dropping the client connection.");
+                try { await Task.Delay(100, token); } catch { return; }
             }
             catch (Exception ex)
             {
