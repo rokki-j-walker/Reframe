@@ -22,6 +22,7 @@ All notable changes to WallLift are documented here.
 - Windows fit any monitor: `WindowPlacement.FitToWorkArea` for AI Settings/Progress, scrollable dialog bodies (`VIS-16`), window-DPI work-area conversion and re-clamp on monitor change (`VIS-17`).
 - Background, cancellable deep Verify with progress and cancel (`PERF-06`).
 - Installer shutdown flow: `AppMutex`/`CloseApplications` in Inno Setup and app exit after the installer starts (`UPD-01`); CI pins Inno Setup 6.7.1 (`BLD-12`).
+- Automated P0 UI matrix `tests/ui-matrix.ps1`: first-launch/Main/Design/AI/Update/Progress across en/ru x Light/Dark with automatic work-area, control and accessible-name checks plus baseline screenshot comparison (`BLD-06`).
 - Authenticode chain revocation (`WTD_REVOKE_WHOLECHAIN`); unreachable CRL is an explicit warning, a revoked certificate is refused (`SEC-05`).
 - Repair flow: Download deep-checks and replaces corrupt size-valid CLIP/exe/model assets and reports how many were fixed (`SEC-06`, `SEC-07`).
 - Documentation: user/developer guides, settings schema, AI/accessibility/backup docs.
@@ -43,6 +44,7 @@ All notable changes to WallLift are documented here.
 - AI on integrated GPU: `vkAllocateMemory` crash; discrete GPU/tile fallback and native error-dialog suppression.
 - AI fallback used a released source after a failed output decode (`REL-16`); the input is re-read instead.
 - Closing the main window now saves settings and window placement (`REG-01`).
+- Missing accessible names: the "open settings folder" button and several title-bar/dialog buttons now expose AutomationId/accessible names (`BLD-06`, REL-07 class).
 - English technical strings in Russian Verify/Download/Update dialogs (`LOC-01`).
 - Main window min size follows the monitor work area; content scrolls on small/hi-DPI screens (`VIS-13`).
 - AI output pixel budget, fallback to standard resize instead of losing the file, persisted fallback parameters (`REL-11`).
