@@ -232,6 +232,72 @@ public class ImageProcessorIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task ExistingOutputForcesUnderscoreName()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            var source = Path.Combine(root, "source");
+            Directory.CreateDirectory(source);
+            WritePng(Path.Combine(source, "image.png"), 64, 48);
+
+            var outDir = Path.Combine(root, "out");
+            Directory.CreateDirectory(outDir);
+            // A real (non-empty) output already exists: must not be overwritten
+            // when OverwriteFiles=false (FUN-19).
+            File.WriteAllBytes(Path.Combine(outDir, "image.png"), new byte[] { 1, 2, 3 });
+
+            var settings = new AppSettings
+            {
+                MinWidth = 128,
+                MinHeight = 96,
+                OutputFormat = "png",
+                OutputFolderName = "out",
+                OutputBaseDir = root,
+                KeepOriginalIfNoResize = false,
+                OverwriteFiles = false,
+                UseThreads = false,
+            };
+
+            var processor = new ImageProcessor(source, settings);
+            await processor.RunAsync();
+
+            Assert.True(File.Exists(Path.Combine(outDir, "image_1.png")));
+            Assert.Equal(0, processor.Stats.ErrorCount);
+            // The pre-existing file must be untouched.
+            Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(Path.Combine(outDir, "image.png")));
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void OutputEqualToSource_IsRejected()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            var source = Path.Combine(root, "source");
+            Directory.CreateDirectory(source);
+
+            var settings = new AppSettings
+            {
+                OutputFolderName = "source",
+                OutputBaseDir = root,
+            };
+
+            // ResultDir would resolve to the source folder itself (FUN-19).
+            Assert.Throws<InvalidOperationException>(() => new ImageProcessor(source, settings));
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
     private static string CreateTempDir()
     {
         var path = Path.Combine(Path.GetTempPath(), "walllift_test_" + Guid.NewGuid().ToString("N"));

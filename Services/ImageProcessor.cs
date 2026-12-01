@@ -832,7 +832,7 @@ public sealed class ImageProcessor
         return ApplyOrientation(bitmap, origin);
     }
 
-    private static SKBitmap ApplyOrientation(SKBitmap bitmap, SKEncodedOrigin origin)
+    internal static SKBitmap ApplyOrientation(SKBitmap bitmap, SKEncodedOrigin origin)
     {
         if (origin == SKEncodedOrigin.TopLeft) return bitmap;
 
