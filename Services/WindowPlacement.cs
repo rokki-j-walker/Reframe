@@ -53,10 +53,56 @@ public static class WindowPlacement
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
 
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
     private const uint MonitorDefaultToNearest = 2;
 
+    /// <summary>The monitor hosting <paramref name="hwnd"/>, or zero.</summary>
+    public static IntPtr GetMonitorForWindow(IntPtr hwnd)
+        => hwnd == IntPtr.Zero ? IntPtr.Zero : MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+
     /// <summary>
-    /// Work area of the monitor that hosts the window, converted to DIP.
+    /// Scale of the window itself. WPF expresses a window's position and size
+    /// in DIP divided by *its own* DPI, so on mixed-DPI setups the work area
+    /// must be converted with this scale, not with the monitor's (VIS-17).
+    /// </summary>
+    private static double GetWindowScale(IntPtr hwnd)
+    {
+        try
+        {
+            if (hwnd != IntPtr.Zero)
+            {
+                var dpi = GetDpiForWindow(hwnd);
+                if (dpi > 0) return dpi / 96.0;
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("GetDpiForWindow failed", ex);
+        }
+        return 0;
+    }
+
+    /// <summary>
+    /// Converts a physical-pixel work rectangle into the DIP space defined by
+    /// <paramref name="scale"/> — the *window's* scale on mixed-DPI setups
+    /// (VIS-17).
+    /// </summary>
+    internal static System.Windows.Rect WorkAreaToDip(
+        int left, int top, int right, int bottom, double scale)
+    {
+        if (scale <= 0) scale = 1;
+        return new System.Windows.Rect(
+            left / scale,
+            top / scale,
+            (right - left) / scale,
+            (bottom - top) / scale);
+    }
+
+    /// <summary>
+    /// Work area of the monitor that hosts the window, in the DIP coordinate
+    /// space WPF uses for that window (its own scale).
     /// Falls back to the primary work area when the handle is not ready.
     /// </summary>
     public static System.Windows.Rect GetWorkAreaDip(IntPtr hwnd)
@@ -72,13 +118,13 @@ public static class WindowPlacement
                     if (GetMonitorInfo(monitor, ref info) &&
                         info.Work.Right > info.Work.Left && info.Work.Bottom > info.Work.Top)
                     {
-                        var scale = GetScale(monitor);
-                        if (scale <= 0) scale = 1;
-                        return new System.Windows.Rect(
-                            info.Work.Left / scale,
-                            info.Work.Top / scale,
-                            (info.Work.Right - info.Work.Left) / scale,
-                            (info.Work.Bottom - info.Work.Top) / scale);
+                        // VIS-17: the window's own DPI defines the DIP space of
+                        // Left/Top/Width/Height; the monitor's DPI would be
+                        // wrong when the two differ.
+                        var scale = GetWindowScale(hwnd);
+                        if (scale <= 0) scale = GetScale(monitor);
+                        return WorkAreaToDip(info.Work.Left, info.Work.Top,
+                            info.Work.Right, info.Work.Bottom, scale);
                     }
                 }
             }

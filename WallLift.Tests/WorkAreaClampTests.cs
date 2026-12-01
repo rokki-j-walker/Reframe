@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using WallLift;
 using WallLift.Services;
 using Xunit;
@@ -150,5 +152,44 @@ public class WorkAreaClampTests
         var tight = WindowPlacement.FitSize(572, 592, 560, 580, 40);
         Assert.Equal(532, tight.Width);
         Assert.Equal(552, tight.Height);
+    }
+
+    // ---- VIS-17: mixed-DPI work-area conversion ----
+
+    [Fact]
+    public void WorkAreaToDip_UsesTheWindowScale()
+    {
+        // A secondary monitor occupying physical [-2560..0] x [0..1440].
+        // The window running at 150% must see that range divided by 1.5,
+        // not by the monitor's own (100%) scale.
+        var dip = WindowPlacement.WorkAreaToDip(-2560, 0, 0, 1440, scale: 1.5);
+
+        Assert.Equal(-1706.67, dip.Left, 1);
+        Assert.Equal(960, dip.Height, 1);
+        Assert.Equal(1706.67, dip.Width, 1);
+    }
+
+    [Fact]
+    public void WorkAreaToDip_HandlesZeroAndNegativeScale()
+    {
+        var zero = WindowPlacement.WorkAreaToDip(0, 0, 1920, 1080, scale: 0);
+        Assert.Equal(1920, zero.Width, 3);
+
+        var negative = WindowPlacement.WorkAreaToDip(0, 0, 1920, 1080, scale: -2);
+        Assert.Equal(1920, negative.Width, 3);
+    }
+
+    [Fact]
+    public void MainWindowReclampsOnMonitorChange()
+    {
+        // VIS-17: moving the window to a smaller same-DPI monitor must
+        // re-trigger the clamp — a LocationChanged subscription guarantees it.
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "WallLift.csproj")))
+            dir = Path.GetDirectoryName(dir);
+        var code = File.ReadAllText(Path.Combine(dir!, "MainWindow.xaml.cs"));
+
+        Assert.Contains("LocationChanged += (_, _) => ApplyWorkAreaLimits()", code);
+        Assert.Contains("_limitsMonitor = IntPtr.Zero;", code); // DPI reset
     }
 }

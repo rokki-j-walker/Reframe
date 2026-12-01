@@ -46,7 +46,14 @@ public partial class MainWindow : Window
         };
         WindowChromeHelper.Attach(this);
         WindowPlacement.ApplyTestScreenIfRequested(this);
-        DpiChanged += (_, _) => ApplyWorkAreaLimits();
+        // VIS-17: re-evaluate when the window moves to another monitor, and
+        // force a re-check when the DPI changes.
+        LocationChanged += (_, _) => ApplyWorkAreaLimits();
+        DpiChanged += (_, _) =>
+        {
+            _limitsMonitor = IntPtr.Zero;
+            ApplyWorkAreaLimits(force: true);
+        };
         PreviewKeyDown += MainWindow_PreviewKeyDown;
     }
 
@@ -272,11 +279,21 @@ public partial class MainWindow : Window
         return (newMinWidth, newMinHeight, width, height, left, top);
     }
 
-    private void ApplyWorkAreaLimits()
+    /// <summary>Monitor the limits were last computed for (VIS-17).</summary>
+    private IntPtr _limitsMonitor;
+
+    private void ApplyWorkAreaLimits(bool force = false)
     {
         try
         {
             var handle = new WindowInteropHelper(this).Handle;
+            if (handle == IntPtr.Zero) return;
+
+            // The same monitor with the same DPI needs no re-clamp; without
+            // this guard LocationChanged would loop on our own Left/Top write.
+            var monitor = WindowPlacement.GetMonitorForWindow(handle);
+            if (!force && monitor != IntPtr.Zero && monitor == _limitsMonitor) return;
+
             var work = WindowPlacement.GetWorkAreaDip(handle);
             if (work.Width <= 0 || work.Height <= 0) return;
 
@@ -287,12 +304,15 @@ public partial class MainWindow : Window
             MinWidth = minW;
             MinHeight = minH;
 
-            if (WindowState != WindowState.Normal) return;
+            if (WindowState == WindowState.Normal)
+            {
+                Width = w;
+                Height = h;
+                Left = l;
+                Top = t;
+            }
 
-            Width = w;
-            Height = h;
-            Left = l;
-            Top = t;
+            _limitsMonitor = monitor;
         }
         catch (Exception ex)
         {
