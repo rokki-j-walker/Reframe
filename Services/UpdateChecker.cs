@@ -239,7 +239,8 @@ public static class UpdateChecker
         }
     }
 
-    public static bool IsNewer(string candidate, string current)    {
+    public static bool IsNewer(string candidate, string current)
+    {
         var next = ParseVersion(candidate);
         var existing = ParseVersion(current);
         var length = Math.Max(next.Numbers.Length, existing.Numbers.Length);
@@ -250,10 +251,86 @@ public static class UpdateChecker
             if (a != b) return a > b;
         }
 
-        if (string.IsNullOrEmpty(next.PreRelease) && !string.IsNullOrEmpty(existing.PreRelease)) return true;
-        if (!string.IsNullOrEmpty(next.PreRelease) && string.IsNullOrEmpty(existing.PreRelease)) return false;
-        if (string.IsNullOrEmpty(next.PreRelease) && string.IsNullOrEmpty(existing.PreRelease)) return false;
-        return string.Compare(next.PreRelease, existing.PreRelease, StringComparison.OrdinalIgnoreCase) > 0;
+        // Same core version: compare prerelease per SemVer §11 (UPD-02).
+        return ComparePreRelease(next.PreRelease, existing.PreRelease) > 0;
+    }
+
+    /// <summary>
+    /// SemVer §11 prerelease comparison: identifiers are dot-separated and
+    /// compared pairwise — numeric ones numerically, alphanumeric ones
+    /// lexically (ASCII) — with numeric identifiers sorting before
+    /// alphanumeric ones. An absent prerelease (a release) is greater than
+    /// any prerelease. Build metadata is already stripped by ParseVersion.
+    /// </summary>
+    internal static int ComparePreRelease(string candidate, string current)
+    {
+        var aEmpty = string.IsNullOrEmpty(candidate);
+        var bEmpty = string.IsNullOrEmpty(current);
+        if (aEmpty && bEmpty) return 0;
+        if (aEmpty) return 1;   // release > prerelease
+        if (bEmpty) return -1;
+
+        var aParts = candidate.Split('.');
+        var bParts = current.Split('.');
+        var count = Math.Max(aParts.Length, bParts.Length);
+
+        for (var i = 0; i < count; i++)
+        {
+            // A version with fewer identifiers is the lower one when the
+            // shared prefix is identical (SemVer: "beta" < "beta.1").
+            if (i >= aParts.Length) return -1;
+            if (i >= bParts.Length) return 1;
+
+            if (aParts[i] == bParts[i]) continue;
+
+            var result = CompareIdentifier(aParts[i], bParts[i]);
+            if (result != 0) return result;
+        }
+
+        return 0;
+    }
+
+    private static int CompareIdentifier(string left, string right)
+    {
+        var leftNumeric = IsNumericIdentifier(left);
+        var rightNumeric = IsNumericIdentifier(right);
+
+        if (leftNumeric && rightNumeric) return CompareNumericIdentifier(left, right);
+        // Numeric identifiers always have lower precedence (SemVer §11.3).
+        if (leftNumeric != rightNumeric) return leftNumeric ? -1 : 1;
+
+        // Both alphanumeric. Compare the leading letters lexically first and
+        // then any trailing digit run numerically, so "beta2" < "beta10"
+        // instead of the counter-intuitive ASCII order.
+        var (leftText, leftDigits) = SplitIdentifier(left);
+        var (rightText, rightDigits) = SplitIdentifier(right);
+
+        var textResult = string.CompareOrdinal(leftText, rightText);
+        if (textResult != 0) return Math.Sign(textResult);
+
+        if (leftDigits.Length == 0 && rightDigits.Length == 0) return 0;
+        if (leftDigits.Length == 0) return -1;
+        if (rightDigits.Length == 0) return 1;
+        return CompareNumericIdentifier(leftDigits, rightDigits);
+    }
+
+    /// <summary>Splits "beta10" into ("beta", "10"); "alpha" into ("alpha", "").</summary>
+    private static (string Text, string Digits) SplitIdentifier(string value)
+    {
+        var i = value.Length;
+        while (i > 0 && char.IsAsciiDigit(value[i - 1])) i--;
+        return (value[..i], value[i..]);
+    }
+
+    private static bool IsNumericIdentifier(string value)
+        => value.Length > 0 && value.All(char.IsAsciiDigit);
+
+    private static int CompareNumericIdentifier(string left, string right)
+    {
+        // Leading zeroes are forbidden by SemVer but tolerated here; compare
+        // by length first to avoid overflowing on long digit strings.
+        if (left.Length != right.Length) return left.Length < right.Length ? -1 : 1;
+        return string.CompareOrdinal(left, right);
     }
 
     public static string ComputeSha256(string path)
