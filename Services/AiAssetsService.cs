@@ -100,11 +100,11 @@ public static class AiAssetsService
                File.Exists(Path.Combine(models, "realesrgan-x4plus.param"));
     }
 
-    public static bool IsRealEsrganAvailable() => VerifyRealEsrgan().Ok;
+    public static bool IsRealEsrganAvailable() => VerifyRealEsrgan(deep: false).Ok;
 
-    public static bool IsClipModelAvailable() => VerifyClip().Ok;
+    public static bool IsClipModelAvailable() => VerifyClip(deep: false).Ok;
 
-    public static bool IsStyleAnalyzerAvailable() => VerifyStyleAnalyzer().Ok;
+    public static bool IsStyleAnalyzerAvailable() => VerifyStyleAnalyzer(deep: false).Ok;
 
     private static AssetMessage Ok(string key, params (string Key, object? Value)[] args)
         => new(true, key, args);
@@ -112,10 +112,43 @@ public static class AiAssetsService
     private static AssetMessage Bad(string key, params (string Key, object? Value)[] args)
         => new(false, key, args);
 
-    public static (bool Ok, List<AssetMessage> Messages) VerifyRealEsrgan()
+    /// <summary>
+    /// Pinned-checksum line for a downloaded archive, including its source
+    /// URL so the user can see where the file came from (SEC-01).
+    /// Hashing is skipped when <paramref name="deep"/> is false because the
+    /// availability helpers run on every status refresh.
+    /// </summary>
+    private static AssetMessage CheckArchive(string fileName, string url, bool deep)
+    {
+        var expected = AssetIntegrity.ExpectedFor(fileName);
+        var path = Path.Combine(RealEsrganDir, fileName);
+        if (fileName == StyleAnalyzerAsset) path = Path.Combine(StyleAnalyzerDir, fileName);
+
+        if (!File.Exists(path))
+        {
+            // Not downloaded yet — nothing to verify, but say where it comes from.
+            return Ok("assets.check.source_pinned", ("name", fileName),
+                ("source", url), ("hash", expected ?? "?"));
+        }
+
+        if (!deep)
+            return Ok("assets.check.source_pinned", ("name", fileName),
+                ("source", url), ("hash", expected ?? "?"));
+
+        if (AssetIntegrity.Verify(path, fileName, out _, out _))
+            return Ok("assets.check.hash_ok", ("name", fileName), ("hash", expected ?? "?"));
+
+        return Bad("assets.check.hash_bad", ("name", fileName), ("hash", expected ?? "?"));
+    }
+
+    public static (bool Ok, List<AssetMessage> Messages) VerifyRealEsrgan(bool deep = true)
     {
         var messages = new List<AssetMessage>();
         var ok = true;
+
+        messages.Add(CheckArchive(RuntimeAsset, RuntimeUrl, deep));
+        messages.Add(CheckArchive(ModelsAsset, ModelsUrl, deep));
+        if (messages.Any(m => !m.Ok)) ok = false;
 
         if (!File.Exists(RealEsrganExe) || new FileInfo(RealEsrganExe).Length == 0)
         {
@@ -150,7 +183,7 @@ public static class AiAssetsService
         return (ok, messages);
     }
 
-    public static (bool Ok, List<AssetMessage> Messages) VerifyClip()
+    public static (bool Ok, List<AssetMessage> Messages) VerifyClip(bool deep = true)
     {
         var messages = new List<AssetMessage>();
         var ok = true;
@@ -164,16 +197,39 @@ public static class AiAssetsService
             {
                 ok = false;
                 messages.Add(Bad("assets.check.clip_file_missing", ("path", path)));
+                continue;
+            }
+
+            if (!deep)
+            {
+                messages.Add(Ok("assets.check.hash_ok", ("name", name),
+                    ("hash", AssetIntegrity.ExpectedFor(name) ?? "?")));
+                continue;
+            }
+
+            if (AssetIntegrity.Verify(path, name, out _, out _))
+            {
+                messages.Add(Ok("assets.check.hash_ok", ("name", name),
+                    ("hash", AssetIntegrity.ExpectedFor(name) ?? "?")));
+            }
+            else
+            {
+                ok = false;
+                messages.Add(Bad("assets.check.hash_bad", ("name", name),
+                    ("hash", AssetIntegrity.ExpectedFor(name) ?? "?")));
             }
         }
         if (ok) messages.Add(Ok("assets.check.clip_ok"));
         return (ok, messages);
     }
 
-    public static (bool Ok, List<AssetMessage> Messages) VerifyStyleAnalyzer()
+    public static (bool Ok, List<AssetMessage> Messages) VerifyStyleAnalyzer(bool deep = true)
     {
         var messages = new List<AssetMessage>();
         var ok = true;
+
+        messages.Add(CheckArchive(StyleAnalyzerAsset, StyleAnalyzerUrl, deep));
+        if (messages.Any(m => !m.Ok)) ok = false;
 
         if (!File.Exists(StyleAnalyzerExe) || new FileInfo(StyleAnalyzerExe).Length == 0)
         {
@@ -248,6 +304,8 @@ public static class AiAssetsService
 
         await DownloadFileAsync(RuntimeUrl, runtimeArchive, "realesrgan", progress, token);
         await DownloadFileAsync(ModelsUrl, modelsArchive, "realesrgan", progress, token);
+        AssetIntegrity.EnsureVerified(runtimeArchive, RuntimeAsset);
+        AssetIntegrity.EnsureVerified(modelsArchive, ModelsAsset);
         VerifyZipArchive(runtimeArchive);
         VerifyZipArchive(modelsArchive);
 
@@ -278,7 +336,7 @@ public static class AiAssetsService
                 Directory.Delete(destinationModels, true);
             CopyDirectory(sourceModels, destinationModels);
 
-            var verification = VerifyRealEsrgan();
+            var verification = VerifyRealEsrgan(deep: false);
             if (!verification.Ok)
                 throw new UserMessageException("assets.error.verify_failed",
                     ("report", FormatReport(verification.Messages)));
@@ -321,10 +379,11 @@ public static class AiAssetsService
 
             if (!File.Exists(target) || new FileInfo(target).Length < (long)(expectedSize * 0.8))
                 throw new UserMessageException("assets.error.clip_incomplete", ("name", fileName));
+            AssetIntegrity.EnsureVerified(target, fileName);
             completedBefore += new FileInfo(target).Length;
         }
 
-        var verification = VerifyClip();
+        var verification = VerifyClip(deep: false);
         if (!verification.Ok)
             throw new UserMessageException("assets.error.verify_failed",
                 ("report", FormatReport(verification.Messages)));
@@ -335,6 +394,7 @@ public static class AiAssetsService
         Directory.CreateDirectory(StyleAnalyzerDir);
         var archive = Path.Combine(StyleAnalyzerDir, StyleAnalyzerAsset);
         await DownloadFileAsync(StyleAnalyzerUrl, archive, "style", progress, token);
+        AssetIntegrity.EnsureVerified(archive, StyleAnalyzerAsset);
         VerifyZipArchive(archive);
 
         var tempDir = Path.Combine(Path.GetTempPath(), "walllift_style_" + Guid.NewGuid().ToString("N"));
@@ -349,7 +409,7 @@ public static class AiAssetsService
             CopyDirectoryContents(Path.GetDirectoryName(exe)!, StyleAnalyzerDir);
             File.WriteAllText(StyleAnalyzerVersionFile, StyleAnalyzerVersion);
 
-            var verification = VerifyStyleAnalyzer();
+            var verification = VerifyStyleAnalyzer(deep: false);
             if (!verification.Ok)
                 throw new UserMessageException("assets.error.verify_failed",
                     ("report", FormatReport(verification.Messages)));
