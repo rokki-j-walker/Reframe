@@ -9,6 +9,9 @@ All notable changes to WallLift are documented here.
 - Single-instance activation with command-line path forwarding.
 - First-launch language selection.
 - SHA256/Authenticode verification for downloaded updates.
+- Pinned SHA256 manifest for every AI asset with fail-closed verification (`SEC-01`).
+- Update installs require a pinned SHA256 and a signature from the expected publisher; unsigned/foreign installers are refused (`SEC-02`).
+- CI job that builds the installer, signs it (when a certificate secret is configured), verifies the signature and publishes `SHA256SUMS.txt` (`BLD-11`).
 - Compact progress mode (half width, pause, expand, open result/close); fixed-size and 10 px lower in compact mode.
 - Custom app-styled dialogs; fixed-size native flags.
 - AI settings embedded in the main window when there is enough room.
@@ -27,6 +30,11 @@ All notable changes to WallLift are documented here.
 
 ### Fixed
 - AI on integrated GPU: `vkAllocateMemory` crash; discrete GPU/tile fallback and native error-dialog suppression.
+- Closing the main window now saves settings and window placement (`REG-01`).
+- English technical strings in Russian Verify/Download/Update dialogs (`LOC-01`).
+- Main window min size follows the monitor work area; content scrolls on small/hi-DPI screens (`VIS-13`).
+- AI output pixel budget, fallback to standard resize instead of losing the file, persisted fallback parameters (`REL-11`).
+- Zero-byte output placeholders after a crash; stale placeholders cleaned on start (`REL-12`).
 - Bool settings always false; lost theme/window state/unknown keys.
 - Dark theme contrast and black-on-dark tooltips.
 - Language selection only changing `Title`.

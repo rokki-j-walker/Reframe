@@ -57,7 +57,23 @@ public partial class UpdateWindow : Window
                     ? _update.ReleaseNotes[..1200] + "…"
                     : _update.ReleaseNotes;
 
+            // SEC-02: without a pinned SHA256 the update cannot be verified,
+            // so the download is refused up front instead of after the fact.
+            if (string.IsNullOrWhiteSpace(_update.ExpectedSha256))
+            {
+                ErrorText.Text = LocalizationService.T("update.reject.no_hash");
+                LogService.Warning($"Update {_update.Version} refused: no pinned SHA256 " +
+                                   $"(url={_update.DownloadUrl})");
+                return;
+            }
+
             DownloadButton.Visibility = Visibility.Visible;
+            HashSourceText.Text = LocalizationService.T(_update.HashSource switch
+            {
+                "asset-digest" => "update.hash_from_asset",
+                "checksums-file" => "update.hash_from_sums",
+                _ => "update.hash_from_notes",
+            });
         }
         catch (OperationCanceledException)
         {
@@ -97,35 +113,37 @@ public partial class UpdateWindow : Window
             await UpdateChecker.DownloadInstallerAsync(_update, destination, progress, _cts.Token);
 
             _downloadedHash = UpdateChecker.ComputeSha256(destination);
-            if (!string.IsNullOrWhiteSpace(_update.ExpectedSha256) &&
-                !string.Equals(_downloadedHash, _update.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
-            {
-                try { File.Delete(destination); } catch { }
-                _installerPath = null;
-                StatusText.Text = LocalizationService.T("update.hash_mismatch");
-                ErrorText.Text = LocalizationService.T("update.hash_details",
-                    ("hash", _downloadedHash), ("expected", _update.ExpectedSha256));
-                DownloadButton.Visibility = Visibility.Visible;
-                DownloadButton.IsEnabled = true;
-                return;
-            }
 
             var signature = AuthenticodeService.Verify(destination);
             _signatureOk = signature.Ok;
             _signatureSubject = signature.Subject;
             _signatureError = signature.Error;
+
+            var verdict = UpdateChecker.ValidateInstaller(
+                _update.ExpectedSha256, _downloadedHash, _signatureOk, _signatureSubject);
+
+            if (!verdict.Ok)
+            {
+                // Fail closed: drop the file and explain why it was rejected.
+                try { File.Delete(destination); } catch { }
+                _installerPath = null;
+                LogService.Warning($"Update {_update.Version} rejected: {verdict.Key} " +
+                                   $"(hash={_downloadedHash}, expected={_update.ExpectedSha256 ?? "none"}, " +
+                                   $"signed={_signatureOk}, subject={_signatureSubject})");
+                StatusText.Text = LocalizationService.T("update.rejected");
+                ErrorText.Text = LocalizationService.T(verdict.Key);
+                ErrorText.ToolTip = LocalizationService.T("update.hash_details",
+                    ("hash", _downloadedHash),
+                    ("expected", _update.ExpectedSha256 ?? "-"));
+                DownloadButton.Visibility = Visibility.Visible;
+                DownloadButton.IsEnabled = true;
+                return;
+            }
+
             _installerPath = destination;
             StatusText.Text = LocalizationService.T("update.downloaded");
             ProgressText.Text = LocalizationService.T("update.hash_ok", ("hash", _downloadedHash));
-            if (!_signatureOk)
-            {
-                ErrorText.Text = LocalizationService.T("update.unsigned_short");
-                StatusText.Text = LocalizationService.T("update.downloaded_unsigned");
-            }
-            else if (!string.IsNullOrWhiteSpace(_signatureSubject))
-            {
-                ErrorText.Text = LocalizationService.T("update.signed_by", ("subject", _signatureSubject));
-            }
+            ErrorText.Text = LocalizationService.T("update.signed_by", ("subject", _signatureSubject));
 
             LaunchButton.Visibility = Visibility.Visible;
             DownloadButton.Visibility = Visibility.Collapsed;
@@ -151,22 +169,15 @@ public partial class UpdateWindow : Window
 
     private void Launch_Click(object sender, RoutedEventArgs e)
     {
+        // _installerPath is only set after ValidateInstaller passed, so the
+        // hash and publisher are already verified (SEC-02).
         if (_installerPath is null || !File.Exists(_installerPath)) return;
-
-        if (!_signatureOk)
-        {
-            var warning = AppDialog.Show(this,
-                LocalizationService.T("update.unsigned_warning"),
-                LocalizationService.T("settings.update.title"),
-                MessageBoxButton.YesNo, MessageBoxImage.Warning,
-                string.IsNullOrWhiteSpace(_signatureError) ? null : _signatureError);
-            if (warning != MessageBoxResult.Yes) return;
-        }
 
         var answer = AppDialog.Show(this,
             LocalizationService.T("update.launch_confirm"),
             LocalizationService.T("settings.update.title"),
-            MessageBoxButton.YesNo, MessageBoxImage.Question);
+            MessageBoxButton.YesNo, MessageBoxImage.Question,
+            LocalizationService.T("update.signed_by", ("subject", _signatureSubject)));
         if (answer != MessageBoxResult.Yes) return;
 
         try

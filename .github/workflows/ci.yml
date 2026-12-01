@@ -34,3 +34,106 @@ jobs:
         with:
           name: WallLift-win-x64
           path: bin/Release/net8.0-windows/publish/win-x64/
+
+  installer:
+    runs-on: windows-latest
+    needs: build-test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Publish
+        run: dotnet publish WallLift.csproj -c Release -p:PublishProfile=win-x64
+
+      - name: Locate Inno Setup
+        id: iscc
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
+            "$env:ProgramFiles(x86)\Inno Setup 7\ISCC.exe"
+          )
+          $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $found) { throw "ISCC.exe not found on the runner" }
+          "path=$found" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Using $found"
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          Push-Location installer
+          try { & "${{ steps.iscc.outputs.path }}" WallLift.iss }
+          finally { Pop-Location }
+
+      - name: Sign installer (optional)
+        shell: pwsh
+        id: sign
+        env:
+          BASE64_CERT: ${{ secrets.WALLLIFT_CERT_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.WALLLIFT_CERT_PASSWORD }}
+        run: |
+          $file = Get-ChildItem installer\Output\*-setup-windows-x64.exe | Select-Object -First 1
+          if (-not $file) { throw "installer not produced" }
+          if ([string]::IsNullOrWhiteSpace($env:BASE64_CERT)) {
+            Write-Warning "No certificate secret configured; installer will be UNSIGNED and the app will refuse to apply it."
+            "signed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            exit 0
+          }
+          $certPath = Join-Path $env:RUNNER_TEMP "walllift.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:BASE64_CERT))
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
+              $certPath, $env:CERT_PASSWORD,
+              [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
+          $signed = Set-AuthenticodeSignature -FilePath $file.FullName -Certificate $cert `
+              -HashAlgorithm SHA256 -TimestampServer "http://timestamp.digicert.com"
+          if ($signed.Status -ne "Valid") { throw "Signing failed: $($signed.Status)" }
+          Remove-Item $certPath -Force
+          "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Verify signature
+        shell: pwsh
+        run: |
+          $file = Get-ChildItem installer\Output\*-setup-windows-x64.exe | Select-Object -First 1
+          $sig = Get-AuthenticodeSignature $file.FullName
+          Write-Host "Status: $($sig.Status)"
+          Write-Host "Subject: $($sig.SignerCertificate.Subject)"
+          if ("${{ steps.sign.outputs.signed }}" -eq "true" -and $sig.Status -ne "Valid") {
+            throw "Signature is not valid: $($sig.Status)"
+          }
+
+      - name: SHA256 checksum
+        shell: pwsh
+        id: checksum
+        run: |
+          $file = Get-ChildItem installer\Output\*-setup-windows-x64.exe | Select-Object -First 1
+          $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$($file.Name)  $hash" | Out-File -FilePath installer\Output\SHA256SUMS.txt -Encoding ascii
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "$($file.Name)  $hash"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: WallLift-installer
+          path: |
+            installer/Output/*-setup-windows-x64.exe
+            installer/Output/SHA256SUMS.txt
+
+      - name: Summary
+        shell: pwsh
+        run: |
+          $file = Get-ChildItem installer\Output\*-setup-windows-x64.exe | Select-Object -First 1
+          $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $lines = @(
+            "### WallLift installer",
+            "",
+            "- File: $($file.Name)",
+            "- SHA256: $hash",
+            "- Signed: ${{ steps.sign.outputs.signed }}"
+          )
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $lines

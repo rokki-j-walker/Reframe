@@ -19,6 +19,8 @@ public class UpdateInfo
     public long Size { get; set; }
     public string ReleaseNotes { get; set; } = "";
     public string? ExpectedSha256 { get; set; }
+    /// <summary>Where the hash came from: "asset-digest" or "release-notes".</summary>
+    public string HashSource { get; set; } = "";
 }
 
 public static class UpdateChecker
@@ -73,10 +75,28 @@ public static class UpdateChecker
 
         var hashMatch = Regex.Match(info.ReleaseNotes,
             @"(?i)\bsha256\b\s*[:=]?\s*([a-f0-9]{64})");
-        if (hashMatch.Success) info.ExpectedSha256 = hashMatch.Groups[1].Value.ToLowerInvariant();
+        if (hashMatch.Success)
+        {
+            info.ExpectedSha256 = hashMatch.Groups[1].Value.ToLowerInvariant();
+            info.HashSource = "release-notes";
+        }
 
         if (root.TryGetProperty("assets", out var assets))
         {
+            string? sumsUrl = null;
+            foreach (var asset in assets.EnumerateArray())
+            {
+                var name = asset.TryGetProperty("name", out var nameElement)
+                    ? nameElement.GetString() ?? ""
+                    : "";
+                if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+                {
+                    sumsUrl = asset.TryGetProperty("browser_download_url", out var sumsElement)
+                        ? sumsElement.GetString() ?? ""
+                        : "";
+                }
+            }
+
             foreach (var asset in assets.EnumerateArray())
             {
                 var name = asset.TryGetProperty("name", out var nameElement)
@@ -89,11 +109,87 @@ public static class UpdateChecker
                     : "";
                 if (asset.TryGetProperty("size", out var sizeElement) &&
                     sizeElement.TryGetInt64(out var size)) info.Size = size;
+
+                // GitHub reports a sha256 digest for release assets; prefer it
+                // over the free-text release notes (SEC-02).
+                if (asset.TryGetProperty("digest", out var digestElement))
+                {
+                    var digest = digestElement.GetString() ?? "";
+                    if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) &&
+                        digest.Length == 7 + 64)
+                    {
+                        info.ExpectedSha256 = digest[7..].ToLowerInvariant();
+                        info.HashSource = "asset-digest";
+                    }
+                }
+
                 break;
+            }
+
+            // CI publishes SHA256SUMS.txt next to the installer; use it when
+            // the platform digest is unavailable (SEC-02).
+            if (info.ExpectedSha256 is null && sumsUrl is not null)
+            {
+                var fromSums = await TryReadHashFromSumsAsync(sumsUrl, info.DownloadUrl, token);
+                if (fromSums is not null)
+                {
+                    info.ExpectedSha256 = fromSums;
+                    info.HashSource = "checksums-file";
+                }
             }
         }
 
         return info;
+    }
+
+    private static async Task<string?> TryReadHashFromSumsAsync(
+        string sumsUrl, string installerUrl, CancellationToken token)
+    {
+        try
+        {
+            using var response = await Http.GetAsync(sumsUrl, token);
+            if (!response.IsSuccessStatusCode) return null;
+            var text = await response.Content.ReadAsStringAsync(token);
+            var installerName = installerUrl[(installerUrl.LastIndexOf('/') + 1)..];
+            return ParseSumsForInstaller(text, installerName);
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to read the release checksum file", ex);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Pull the installer's hash out of a SHA256SUMS file. Accepts the common
+    /// formats: "&lt;hash&gt;  &lt;name&gt;", "&lt;hash&gt; *&lt;name&gt;" and
+    /// "&lt;name&gt;  &lt;hash&gt;" (SEC-02).
+    /// </summary>
+    public static string? ParseSumsForInstaller(string text, string installerName)
+    {
+        if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(installerName))
+            return null;
+
+        foreach (var rawLine in text.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#')) continue;
+
+            var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2) continue;
+
+            var hash = parts.FirstOrDefault(p =>
+                p.Length == 64 && p.All(Uri.IsHexDigit));
+            var name = parts.FirstOrDefault(p => p != hash);
+            if (hash is null || name is null) continue;
+
+            name = name.TrimStart('*');
+            if (name.Equals(installerName, StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith("setup-windows-x64.exe", StringComparison.OrdinalIgnoreCase))
+                return hash.ToLowerInvariant();
+        }
+
+        return null;
     }
 
     public static async Task DownloadInstallerAsync(
@@ -164,6 +260,34 @@ public static class UpdateChecker
     {
         using var stream = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Publisher pin for update installers (SEC-02). Only a signature whose
+    /// subject names this product's publisher is accepted.
+    /// </summary>
+    public const string ExpectedPublisher = "WallLift";
+
+    public static bool IsTrustedPublisher(string subject)
+        => !string.IsNullOrWhiteSpace(subject) &&
+           subject.Contains(ExpectedPublisher, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A downloaded update is launchable only when the SHA256 matched a
+    /// pinned value AND the Authenticode signature names our publisher.
+    /// </summary>
+    public static (bool Ok, string Key) ValidateInstaller(
+        string? expectedSha256, string actualSha256, bool signatureOk, string signatureSubject)
+    {
+        if (string.IsNullOrWhiteSpace(expectedSha256))
+            return (false, "update.reject.no_hash");
+        if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
+            return (false, "update.reject.hash_mismatch");
+        if (!signatureOk)
+            return (false, "update.reject.unsigned");
+        if (!IsTrustedPublisher(signatureSubject))
+            return (false, "update.reject.publisher");
+        return (true, "");
     }
 
     private static (int[] Numbers, string PreRelease) ParseVersion(string value)
