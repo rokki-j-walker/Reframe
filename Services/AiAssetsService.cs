@@ -87,17 +87,51 @@ public static class AiAssetsService
         return client;
     }
 
-    public static bool HasModelsFor(string? exePath)
+    /// <summary>
+    /// Files (inside <c>models/</c>) that a given AI model needs (AI-01).
+    /// <c>realesr-animevideov3</c> ships one binary per scale factor.
+    /// </summary>
+    public static string[] RequiredModelFilesFor(string? model, int scale = 4)
+    {
+        var name = string.IsNullOrWhiteSpace(model) ? "realesrgan-x4plus" : model.Trim();
+
+        if (name.Equals("realesr-animevideov3", StringComparison.OrdinalIgnoreCase))
+        {
+            var s = scale is >= 2 and <= 4 ? scale : 4;
+            return new[]
+            {
+                $"realesr-animevideov3-x{s}.bin",
+                $"realesr-animevideov3-x{s}.param",
+            };
+        }
+
+        // Unknown/custom models follow the plain <name>.bin/<name>.param rule.
+        return new[] { $"{name}.bin", $"{name}.param" };
+    }
+
+    /// <summary>
+    /// Preflight: does the tool at <paramref name="exePath"/> have the files
+    /// for the model the user actually selected? With <paramref name="model"/>
+    /// omitted the historical default-model check is performed.
+    /// </summary>
+    public static bool HasModelsFor(string? exePath, string? model = null, int scale = 4)
     {
         if (string.IsNullOrWhiteSpace(exePath)) return false;
         var dir = Path.GetDirectoryName(exePath);
         if (string.IsNullOrEmpty(dir)) return false;
         var models = Path.Combine(dir, "models");
         if (!Directory.Exists(models)) return false;
+
         // A custom Real-ESRGAN build may contain a subset of the models, so
-        // only the default model is required for the preflight check.
-        return File.Exists(Path.Combine(models, "realesrgan-x4plus.bin")) &&
-               File.Exists(Path.Combine(models, "realesrgan-x4plus.param"));
+        // only the model in use is required for the preflight check.
+        foreach (var file in RequiredModelFilesFor(model, scale))
+        {
+            var path = Path.Combine(models, file);
+            if (!File.Exists(path) || new FileInfo(path).Length == 0)
+                return false;
+        }
+
+        return true;
     }
 
     public static bool IsRealEsrganAvailable() => VerifyRealEsrgan(deep: false).Ok;

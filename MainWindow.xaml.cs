@@ -763,10 +763,16 @@ public partial class MainWindow : Window
                 settings.AiExePath = AiAssetsService.RealEsrganExe;
 
             var exeOk = !string.IsNullOrWhiteSpace(settings.AiExePath) && File.Exists(settings.AiExePath);
-            var modelsOk = exeOk && AiAssetsService.HasModelsFor(settings.AiExePath);
+            // AI-01: verify the model that is actually selected, not only the
+            // default one, so a missing anime/video model fails before start.
+            var modelsOk = exeOk && AiAssetsService.HasModelsFor(
+                settings.AiExePath, settings.AiModel, settings.AiScale);
             if (!exeOk || !modelsOk)
             {
-                var answer = AppDialog.Show(this, LocalizationService.T("settings.dialog.ai_missing"),
+                var reason = LocalizationService.T(
+                    exeOk ? "settings.dialog.ai_model_missing" : "settings.dialog.ai_missing",
+                    ("model", settings.AiModel));
+                var answer = AppDialog.Show(this, reason,
                     LocalizationService.T("common.error"), MessageBoxButton.YesNo, MessageBoxImage.Warning);
                 if (answer == MessageBoxResult.Yes)
                 {

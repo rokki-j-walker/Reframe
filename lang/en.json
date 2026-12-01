@@ -225,6 +225,7 @@
     "settings.dialog.no_write": "Cannot write to the output folder:\n\n{path}\n\n{error}",
     "settings.dialog.low_disk": "Not enough free disk space for the result.",
     "settings.dialog.ai_missing": "AI upscale requires the Real-ESRGAN executable and model files. Open AI settings and download them?",
+    "settings.dialog.ai_model_missing": "The selected AI model “{model}” is unavailable: its model files were not found. Open AI settings?",
     "settings.dialog.start_failed": "Failed to start processing:\n\n{error}",
     "settings.dialog.invalid_output": "Enter a valid output folder name.",
     "progress.pause_button": "Pause",

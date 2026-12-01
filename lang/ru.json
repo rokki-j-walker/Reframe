@@ -225,6 +225,7 @@
     "settings.dialog.no_write": "Не удалось записать в папку результата:\n\n{path}\n\n{error}",
     "settings.dialog.low_disk": "Недостаточно свободного места на диске для результата.",
     "settings.dialog.ai_missing": "Для ИИ-апскейла нужны Real-ESRGAN и файлы моделей. Открыть настройки ИИ и скачать их?",
+    "settings.dialog.ai_model_missing": "Выбранная ИИ-модель «{model}» недоступна: файлы моделей для неё не найдены. Открыть настройки ИИ?",
     "settings.dialog.start_failed": "Не удалось начать обработку:\n\n{error}",
     "settings.dialog.invalid_output": "Укажите корректное название папки результата.",
     "progress.pause_button": "Пауза",

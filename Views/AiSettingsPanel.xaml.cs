@@ -121,7 +121,10 @@ public partial class AiSettingsPanel : UserControl
     {
         var exe = ExePathBox.Text.Trim();
         var exeOk = !string.IsNullOrWhiteSpace(exe) && File.Exists(exe);
-        var modelsOk = exeOk && AiAssetsService.HasModelsFor(exe);
+        // AI-01: status must reflect the model/scale chosen in this panel.
+        var model = ModelCombo.SelectedItem?.ToString();
+        var scale = int.TryParse(ScaleCombo.SelectedItem?.ToString(), out var s) ? s : 4;
+        var modelsOk = exeOk && AiAssetsService.HasModelsFor(exe, model, scale);
         var clipOk = AiAssetsService.IsClipModelAvailable();
         var styleOk = AiAssetsService.IsStyleAnalyzerAvailable();
 
