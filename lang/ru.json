@@ -250,6 +250,7 @@
     "ai.verify_cancelled": "Проверка отменена.",
     "ai.verify_cancelling": "Отмена…",
     "ai.verify_failed": "Проверка не удалась.",
+    "assets.download.repaired": "Загрузка завершена. Обнаружено и заменено повреждённых файлов: {count}.\nКомпоненты были скачаны заново и проверены.",
     "ai.download_confirm": "Скачать недостающие файлы ИИ?\n\nПримерный размер: {size}",
     "ai.download_done": "Файлы ИИ загружены и проверены.",
     "assets.download.cancelled": "Загрузка отменена.",

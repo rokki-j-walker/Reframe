@@ -250,6 +250,7 @@
     "ai.verify_cancelled": "Verification cancelled.",
     "ai.verify_cancelling": "Cancelling…",
     "ai.verify_failed": "Verification failed.",
+    "assets.download.repaired": "Download finished. {count} corrupt file(s) were detected and replaced:\nthe installed assets were re-fetched and re-verified.",
     "ai.download_confirm": "Download the missing AI files?\n\nApproximate size: {size}",
     "ai.download_done": "AI files have been downloaded and verified.",
     "assets.download.cancelled": "Download cancelled.",

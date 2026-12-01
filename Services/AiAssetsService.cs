@@ -134,11 +134,13 @@ public static class AiAssetsService
         return true;
     }
 
-    public static bool IsRealEsrganAvailable() => VerifyRealEsrgan(deep: false).Ok;
+    public static bool IsRealEsrganAvailable(bool deep = false)
+        => VerifyRealEsrgan(deep).Ok;
 
     public static bool IsClipModelAvailable(bool deep = false) => VerifyClip(deep).Ok;
 
-    public static bool IsStyleAnalyzerAvailable() => VerifyStyleAnalyzer(deep: false).Ok;
+    public static bool IsStyleAnalyzerAvailable(bool deep = false)
+        => VerifyStyleAnalyzer(deep).Ok;
 
     private static AssetMessage Ok(string key, params (string Key, object? Value)[] args)
         => new(true, key, args);
@@ -462,12 +464,60 @@ public static class AiAssetsService
     private static string FormatReport(IEnumerable<AssetMessage> messages)
         => string.Join(Environment.NewLine, messages.Select(m => m.ToString()));
 
-    public static async Task DownloadMissingAsync(
+    /// <summary>
+    /// Deep-checks the installed (pinned) binaries and drops the corrupt
+    /// ones so a following download rebuilds them (SEC-07).
+    /// </summary>
+    /// <returns>How many files were removed.</returns>
+    internal static int PreparePinnedInstall()
+    {
+        var removed = 0;
+        removed += DropIfCorrupt(RealEsrganExe);
+        foreach (var name in RequiredModelFiles)
+            removed += DropIfCorrupt(Path.Combine(RealEsrganDir, "models", name));
+        removed += DropIfCorrupt(StyleAnalyzerExe);
+        return removed;
+    }
+
+    private static int DropIfCorrupt(string path)
+    {
+        if (!File.Exists(path)) return 0;
+
+        var name = Path.GetFileName(path);
+        if (AssetIntegrity.ExpectedFor(name) is null) return 0;  // unpinned: keep
+        if (AssetIntegrity.Verify(path, name, out _, out _)) return 0;
+
+        LogService.Warning("Removing corrupt installed asset for re-download: " + path);
+        try
+        {
+            File.Delete(path);
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            throw new UserMessageException("assets.error.clip_incomplete",
+                new IOException($"Cannot delete the corrupt file {path}", ex),
+                ("name", name));
+        }
+    }
+
+    /// <summary>
+    /// Downloads missing/repairable assets and reports how many corrupt
+    /// files were replaced. Unlike the status checks, an explicit download
+    /// performs the deep verification so a size-valid but corrupted
+    /// exe/model/CLIP is replaced instead of being skipped (SEC-07).
+    /// </summary>
+    public static async Task<int> DownloadMissingAsync(
         bool includeStyleAnalysis,
         IProgress<AssetProgress>? progress,
         CancellationToken token)
     {
-        if (!IsRealEsrganAvailable())
+        var repaired = 0;
+
+        // SEC-07: hash the installed pinned files and drop corrupt ones so
+        // the shallow availability check below reports "missing".
+        repaired += PreparePinnedInstall();
+        if (repaired > 0 || !IsRealEsrganAvailable())
             await DownloadRealEsrganAsync(progress, token);
 
         if (includeStyleAnalysis)
@@ -477,8 +527,10 @@ public static class AiAssetsService
             // SEC-06: a size check cannot see a corrupt-but-full-length file;
             // a download must re-hash so a damaged CLIP actually gets repaired.
             if (!IsClipModelAvailable(deep: true))
-                await DownloadClipAsync(progress, token);
+                repaired += await DownloadClipAsync(progress, token);
         }
+
+        return repaired;
     }
 
     public static async Task DownloadRealEsrganAsync(IProgress<AssetProgress>? progress, CancellationToken token)
@@ -574,8 +626,9 @@ public static class AiAssetsService
         }
     }
 
-    public static async Task DownloadClipAsync(IProgress<AssetProgress>? progress, CancellationToken token)
+    public static async Task<int> DownloadClipAsync(IProgress<AssetProgress>? progress, CancellationToken token)
     {
+        var repaired = 0;
         Directory.CreateDirectory(ClipModelDir);
         var total = ClipDownloadSize;
         long completedBefore = 0;
@@ -594,6 +647,8 @@ public static class AiAssetsService
                     completedBefore += new FileInfo(target).Length;
                     continue;
                 }
+
+                repaired++;
             }
 
             var fileName = name;
@@ -620,6 +675,7 @@ public static class AiAssetsService
         if (!verification.Ok)
             throw new UserMessageException("assets.error.verify_failed",
                 ("report", FormatReport(verification.Messages)));
+        return repaired;
     }
 
     public static async Task DownloadStyleAnalyzerAsync(IProgress<AssetProgress>? progress, CancellationToken token)

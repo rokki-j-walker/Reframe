@@ -231,10 +231,13 @@ public partial class AiSettingsPanel : UserControl
     private async void Download_Click(object sender, RoutedEventArgs e)
     {
         var includeStyle = AutoStyleCheck.IsChecked == true;
-        var needReal = !AiAssetsService.IsRealEsrganAvailable();
-        // SEC-06: Download re-hashes CLIP so a corrupt-but-full file is
-        // repaired rather than skipped.
-        var needStyle = includeStyle && (!AiAssetsService.IsStyleAnalyzerAvailable() ||
+        // SEC-07: Download performs the deep check, so a size-valid but
+        // corrupted exe/model is detected here instead of being reported as
+        // "already present" (the repair itself happens in DownloadMissingAsync).
+        var needReal = !AiAssetsService.IsRealEsrganAvailable(deep: true);
+        // SEC-06/SEC-07: Download re-hashes CLIP and the style analyzer so a
+        // corrupt-but-full file is repaired rather than skipped.
+        var needStyle = includeStyle && (!AiAssetsService.IsStyleAnalyzerAvailable(deep: true) ||
                                          !AiAssetsService.IsClipModelAvailable(deep: true));
 
         if (!needReal && !needStyle)
@@ -266,11 +269,23 @@ public partial class AiSettingsPanel : UserControl
 
         try
         {
-            await AiAssetsService.DownloadMissingAsync(includeStyle, progress, _downloadCts.Token);
+            var repaired = await AiAssetsService.DownloadMissingAsync(includeStyle, progress, _downloadCts.Token);
             if (_closed) return;
             ExePathBox.Text = AiAssetsService.RealEsrganExe;
             RefreshAssetStatus();
-            ShowInfo("ai.download_done");
+            if (repaired > 0)
+            {
+                // SEC-07: tell the user that corrupt files were replaced.
+                LogService.Info($"AI assets download repaired {repaired} corrupt file(s)");
+                AppDialog.Show(OwnerWindow,
+                    LocalizationService.T("assets.download.repaired", ("count", repaired)),
+                    LocalizationService.T("assets.ai_components.title"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else
+            {
+                ShowInfo("ai.download_done");
+            }
         }
         catch (OperationCanceledException)
         {
