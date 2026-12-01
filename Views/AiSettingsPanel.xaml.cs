@@ -232,8 +232,10 @@ public partial class AiSettingsPanel : UserControl
     {
         var includeStyle = AutoStyleCheck.IsChecked == true;
         var needReal = !AiAssetsService.IsRealEsrganAvailable();
+        // SEC-06: Download re-hashes CLIP so a corrupt-but-full file is
+        // repaired rather than skipped.
         var needStyle = includeStyle && (!AiAssetsService.IsStyleAnalyzerAvailable() ||
-                                         !AiAssetsService.IsClipModelAvailable());
+                                         !AiAssetsService.IsClipModelAvailable(deep: true));
 
         if (!needReal && !needStyle)
         {

@@ -136,7 +136,7 @@ public static class AiAssetsService
 
     public static bool IsRealEsrganAvailable() => VerifyRealEsrgan(deep: false).Ok;
 
-    public static bool IsClipModelAvailable() => VerifyClip(deep: false).Ok;
+    public static bool IsClipModelAvailable(bool deep = false) => VerifyClip(deep).Ok;
 
     public static bool IsStyleAnalyzerAvailable() => VerifyStyleAnalyzer(deep: false).Ok;
 
@@ -474,7 +474,9 @@ public static class AiAssetsService
         {
             if (!IsStyleAnalyzerAvailable())
                 await DownloadStyleAnalyzerAsync(progress, token);
-            if (!IsClipModelAvailable())
+            // SEC-06: a size check cannot see a corrupt-but-full-length file;
+            // a download must re-hash so a damaged CLIP actually gets repaired.
+            if (!IsClipModelAvailable(deep: true))
                 await DownloadClipAsync(progress, token);
         }
     }
@@ -530,6 +532,48 @@ public static class AiAssetsService
         }
     }
 
+    /// <summary>Outcome of preparing an already-present CLIP file (SEC-06).</summary>
+    internal enum ClipFileState
+    {
+        /// <summary>No file on disk.</summary>
+        Missing,
+        /// <summary>Present and matching the pinned hash.</summary>
+        Ok,
+        /// <summary>Corrupt: the file was deleted so it can be re-downloaded.</summary>
+        Removed,
+        /// <summary>No pinned hash for this name — never delete unknown files.</summary>
+        Unknown,
+    }
+
+    /// <summary>
+    /// Validates an existing CLIP file; on a hash mismatch the corrupt file
+    /// is deleted so <see cref="DownloadClipAsync"/> fetches a fresh copy
+    /// instead of failing forever (SEC-06).
+    /// </summary>
+    internal static ClipFileState PrepareClipFile(string path, string name)
+    {
+        if (!File.Exists(path)) return ClipFileState.Missing;
+
+        var expected = AssetIntegrity.ExpectedFor(name);
+        if (expected is null) return ClipFileState.Unknown;
+
+        if (AssetIntegrity.Verify(path, name, out _, out _))
+            return ClipFileState.Ok;
+
+        LogService.Warning("Removing corrupt CLIP file for re-download: " + path);
+        try
+        {
+            File.Delete(path);
+            return ClipFileState.Removed;
+        }
+        catch (Exception ex)
+        {
+            throw new UserMessageException("assets.error.clip_incomplete",
+                new IOException($"Cannot delete the corrupt file {path}", ex),
+                ("name", name));
+        }
+    }
+
     public static async Task DownloadClipAsync(IProgress<AssetProgress>? progress, CancellationToken token)
     {
         Directory.CreateDirectory(ClipModelDir);
@@ -542,11 +586,14 @@ public static class AiAssetsService
             var target = Path.Combine(ClipModelDir, name);
             if (File.Exists(target) && new FileInfo(target).Length >= (long)(expectedSize * 0.8))
             {
-                // SEC-04: an already-present file is still hashed before it
-                // is trusted — a substituted download must not slip through.
-                AssetIntegrity.EnsureVerified(target, name);
-                completedBefore += new FileInfo(target).Length;
-                continue;
+                // SEC-04: hash even an existing file. SEC-06: a mismatch must
+                // not abort the download — the corrupt copy is dropped and a
+                // fresh one is fetched below.
+                if (PrepareClipFile(target, name) == ClipFileState.Ok)
+                {
+                    completedBefore += new FileInfo(target).Length;
+                    continue;
+                }
             }
 
             var fileName = name;
