@@ -298,6 +298,7 @@
     "common.threads.few": "{count} потока",
     "common.threads.many": "{count} потоков",
     "progress.error_report": "Отчёт об ошибках: {path}",
+    "progress.warning_report": "Отчёт (предупреждения, без ошибок): {path}",
     "progress.compact_total": "{done}/{total} · {percent}%",
     "progress.warnings_header": "Предупреждения",
     "progress.warnings_header_count": "Предупреждения ({count})",

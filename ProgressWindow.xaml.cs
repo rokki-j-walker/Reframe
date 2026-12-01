@@ -214,7 +214,9 @@ public partial class ProgressWindow : Window
         ResultPathText.ToolTip = resultDir;
         if (!string.IsNullOrWhiteSpace(_processor.ErrorReportPath))
         {
-            ErrorReportText.Text = LocalizationService.T("progress.error_report",
+            // VIS-20: warnings-only reports get a neutral label.
+            ErrorReportText.Text = LocalizationService.T(
+                _processor.ErrorReportWarningsOnly ? "progress.warning_report" : "progress.error_report",
                 ("path", _processor.ErrorReportPath));
             ErrorReportText.ToolTip = _processor.ErrorReportPath;
             ErrorReportText.Visibility = Visibility.Visible;

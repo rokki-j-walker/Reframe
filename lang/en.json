@@ -298,6 +298,7 @@
     "common.threads.few": "{count} threads",
     "common.threads.many": "{count} threads",
     "progress.error_report": "Error report: {path}",
+    "progress.warning_report": "Report (warnings, no errors): {path}",
     "progress.compact_total": "{done}/{total} · {percent}%",
     "progress.warnings_header": "Warnings",
     "progress.warnings_header_count": "Warnings ({count})",

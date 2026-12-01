@@ -96,6 +96,12 @@ public class AiFallbackAfterReleaseTests
             Assert.NotNull(decoded);
             Assert.Equal(128, decoded!.Width);
             Assert.Equal(96, decoded.Height);
+
+            // VIS-20: a warnings-only run must not be labelled "errors".
+            Assert.True(processor.ErrorReportWarningsOnly,
+                "a warnings-only run must not be flagged as an error report");
+            Assert.StartsWith("processing-warnings-", Path.GetFileName(processor.ErrorReportPath!));
+            Assert.DoesNotContain("processing-errors-", processor.ErrorReportPath!);
         }
         finally
         {

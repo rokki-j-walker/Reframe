@@ -234,17 +234,25 @@ public sealed class ImageProcessor
                 lines.AddRange(Warnings);
             }
 
+            // VIS-20: a warnings-only run must not be labelled as an error
+            // report — different file name and a neutral UI label.
+            var warningsOnly = Errors.Count == 0;
+            var kind = warningsOnly ? "warnings" : "errors";
             var path = Path.Combine(ResultDir,
-                $"processing-errors-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+                $"processing-{kind}-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
             File.WriteAllLines(path, lines);
             ErrorReportPath = path;
-            LogService.Info("Processing error report: " + path);
+            ErrorReportWarningsOnly = warningsOnly;
+            LogService.Info($"Processing report ({kind}): {path}");
         }
         catch (Exception ex)
         {
             LogService.Error("Failed to write the processing error report", ex);
         }
     }
+
+    /// <summary>True when <see cref="ErrorReportPath"/> lists warnings only.</summary>
+    public bool ErrorReportWarningsOnly { get; private set; }
 
     /// <summary>
     /// AI was skipped or failed and the file fell back to a standard resize.
