@@ -9,6 +9,7 @@ using Xunit;
 
 namespace WallLift.Tests;
 
+[Collection(LocalizationCollection.Name)]
 public class LocalizationTests
 {
     private static Dictionary<string, string> Load(string code)

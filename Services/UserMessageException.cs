@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Net.Http;
 
 namespace WallLift.Services;
@@ -54,8 +55,46 @@ public static class ErrorLocalizer
 
     /// <summary>
     /// Like <see cref="Describe"/> but keeps the original message as a
-    /// fallback, for logs and per-file error lists where detail matters.
+    /// fallback, for logs where detail matters.
     /// </summary>
     public static string MessageOrKey(Exception ex)
         => ex is UserMessageException user ? user.LocalizedMessage : ex.Message;
+
+    /// <summary>
+    /// Localized one-line summary for UI lists (LOC-02). The raw English
+    /// text never becomes the summary — it goes to the tooltip/log instead.
+    /// </summary>
+    public static string Summary(Exception ex, string fallbackKey = "common.error_unexpected")
+    {
+        switch (ex)
+        {
+            case UserMessageException user:
+                return user.LocalizedMessage;
+            case HttpRequestException http:
+            {
+                var status = http.StatusCode is { } code ? ((int)code).ToString() : "?";
+                return LocalizationService.T("common.network_error", ("status", status));
+            }
+            case FileNotFoundException fnf:
+                return LocalizationService.T("common.error_file_not_found",
+                    ("path", string.IsNullOrWhiteSpace(fnf.FileName) ? fnf.Message : fnf.FileName));
+            case DirectoryNotFoundException dnfe:
+                return LocalizationService.T("common.error_file_not_found",
+                    ("path", dnfe.Message));
+            case UnauthorizedAccessException:
+                return LocalizationService.T("common.error_access_denied");
+            case OutOfMemoryException:
+                return LocalizationService.T("common.error_out_of_memory");
+            case OperationCanceledException:
+                return LocalizationService.T("common.error_cancelled_or_timeout");
+            case InvalidOperationException:
+                // WallLift throws InvalidOperationException with an already
+                // localized message (LocalizationService.T) — keep it.
+                return ex.Message;
+            case IOException:
+                return LocalizationService.T("common.error_io");
+            default:
+                return LocalizationService.T(fallbackKey);
+        }
+    }
 }

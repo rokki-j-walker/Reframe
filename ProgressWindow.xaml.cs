@@ -80,8 +80,8 @@ public partial class ProgressWindow : Window
         });
         _processor.FileCopied += file => RunOnUi(() => AddItem(CopiedBox, file));
         _processor.FileProcessed += file => RunOnUi(() => AddItem(ProcessedBox, file));
-        _processor.FileError += (file, error) => RunOnUi(() => AddError(file, error));
-        _processor.AiFallback += (file, reason) => RunOnUi(() => AddAiFallback(file, reason));
+        _processor.FileError += (file, summary, detail) => RunOnUi(() => AddError(file, summary, detail));
+        _processor.AiFallback += (file, summary, detail) => RunOnUi(() => AddAiFallback(file, summary, detail));
         _processor.StatsChanged += stats => RunOnUi(() => UpdateStats(stats));
         _processor.Finished += (cancelled, errors, resultDir) => RunOnUi(() =>
             OnFinished(cancelled, errors, resultDir));
@@ -162,13 +162,14 @@ public partial class ProgressWindow : Window
         list.ScrollIntoView(file);
     }
 
-    private void AddError(string file, string error)
+    private void AddError(string file, string summary, string detail)
     {
         if (ErrorsBox.Items.Count >= 2000) return;
         var item = new ListBoxItem
         {
-            Content = LocalizationService.T("progress.file_error_short", ("filename", file)),
-            ToolTip = error,
+            // LOC-02: localized summary in the list, raw detail on hover.
+            Content = file + " — " + summary,
+            ToolTip = string.IsNullOrWhiteSpace(detail) ? summary : detail,
             Foreground = TryFindResource("AppErrorBrush") as Brush ?? Brushes.OrangeRed,
             Padding = new Thickness(4, 2, 4, 2),
         };
@@ -176,7 +177,7 @@ public partial class ProgressWindow : Window
         ErrorsBox.ScrollIntoView(item);
     }
 
-    private void AddAiFallback(string file, string reason)
+    private void AddAiFallback(string file, string summary, string detail)
     {
         // VIS-18: warnings never go into ErrorsBox — the header says
         // "Errors: 0" while the list showed a row, which read as a bug.
@@ -188,8 +189,9 @@ public partial class ProgressWindow : Window
         if (WarningsBox.Items.Count >= 2000) return;
         var item = new ListBoxItem
         {
-            Content = LocalizationService.T("progress.ai_fallback_short", ("filename", file)),
-            ToolTip = reason,
+            // LOC-02: localized summary in the list, raw detail on hover.
+            Content = file + " — " + summary,
+            ToolTip = string.IsNullOrWhiteSpace(detail) ? summary : detail,
             Foreground = TryFindResource("AppWarningBrush") as Brush ?? Brushes.Orange,
             Padding = new Thickness(4, 2, 4, 2),
         };

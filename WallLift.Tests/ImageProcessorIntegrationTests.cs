@@ -119,7 +119,7 @@ public class ImageProcessorIntegrationTests
 
             var fallbacks = new System.Collections.Generic.List<string>();
             var processor = new ImageProcessor(source, settings);
-            processor.AiFallback += (file, reason) => fallbacks.Add(file);
+            processor.AiFallback += (file, _, _) => fallbacks.Add(file);
             await processor.RunAsync();
 
             // The warning report is written into the result folder too, so
@@ -172,7 +172,7 @@ public class ImageProcessorIntegrationTests
             // blows the budget: AI must be skipped before the tool is launched.
             var processor = new ImageProcessor(source, settings);
             var fallbacks = new System.Collections.Generic.List<string>();
-            processor.AiFallback += (_, reason) => fallbacks.Add(reason);
+            processor.AiFallback += (_, _, _) => fallbacks.Add("fallback");
 
             // Budget check itself is covered by AiBudgetTests; here we only
             // assert that an oversized projection never reaches the AI tool.

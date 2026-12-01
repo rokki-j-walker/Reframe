@@ -69,8 +69,10 @@ public sealed class ImageProcessor
     public event Action<string>? FileStarted;
     public event Action<string>? FileCopied;
     public event Action<string>? FileProcessed;
-    public event Action<string, string>? FileError;
-    public event Action<string, string>? AiFallback;
+    /// <summary>(file, localized summary, raw technical detail).</summary>
+    public event Action<string, string, string>? FileError;
+    /// <summary>(file, localized summary, raw technical detail).</summary>
+    public event Action<string, string, string>? AiFallback;
     public event Action<ProcessingStats>? StatsChanged;
     public event Action<bool, int, string>? Finished;
 
@@ -248,16 +250,17 @@ public sealed class ImageProcessor
     /// AI was skipped or failed and the file fell back to a standard resize.
     /// The file is not lost, but the user must learn about it (REL-11).
     /// </summary>
-    private void RecordAiFallback(string file, string reason)
+    private void RecordAiFallback(string file, string reason, string? detail = null)
     {
         var line = LocalizationService.T("processor.ai_fallback_file",
             ("filename", Path.GetFileName(file)), ("error", reason));
         LogService.Warning(line);
+        if (!string.IsNullOrWhiteSpace(detail)) LogService.Info("AI fallback detail: " + detail);
         lock (Stats)
         {
             if (Warnings.Count < MaxStatsEntries) Warnings.Add(line);
         }
-        AiFallback?.Invoke(Path.GetFileName(file), reason);
+        AiFallback?.Invoke(Path.GetFileName(file), reason, detail ?? reason);
     }
 
     /// <summary>Header-only image size, used to budget AI output before decoding.</summary>
@@ -353,7 +356,14 @@ public sealed class ImageProcessor
         {
             if (Token.IsCancellationRequested) return new ProcessResult { Status = "cancelled" };
             LogService.Error($"Failed to process {file}", ex);
-            return new ProcessResult { Status = "error", Error = ErrorLocalizer.MessageOrKey(ex) };
+            // LOC-02: the list gets a localized summary; the raw text goes
+            // into Detail (tooltip/report/log).
+            return new ProcessResult
+            {
+                Status = "error",
+                Error = ErrorLocalizer.Summary(ex),
+                Detail = ErrorLocalizer.TechnicalDetails(ex),
+            };
         }
     }
 
@@ -382,12 +392,19 @@ public sealed class ImageProcessor
                 Stats.ErrorCount++;
                 if (Stats.ErrorFiles.Count < MaxStatsEntries) Stats.ErrorFiles.Add(name);
                 var error = string.IsNullOrWhiteSpace(result.Error) ? "unknown" : result.Error;
+                var detail = string.IsNullOrWhiteSpace(result.Detail)
+                    ? result.Error
+                    : result.Detail;
                 if (Errors.Count < MaxStatsEntries)
                 {
+                    // Report keeps both: localized summary for the user and
+                    // the raw technical detail for support (LOC-02).
                     Errors.Add(LocalizationService.T("processor.error.file",
                         ("filename", name), ("error", error), ("line", new string('-', 80))));
+                    if (!string.IsNullOrWhiteSpace(detail) && detail != error)
+                        Errors.Add("    " + detail);
                 }
-                FileError?.Invoke(name, error);
+                FileError?.Invoke(name, error, detail!);
             }
         }
 
@@ -433,6 +450,7 @@ public sealed class ImageProcessor
         }
 
         string? aiFallbackReason = null;
+        string? aiFallbackDetail = null;
 
         if (Settings.UseAi && upscaleNeeded)
         {
@@ -475,7 +493,8 @@ public sealed class ImageProcessor
                     // A failed upscaler must not lose the file: fall back to
                     // the standard resize below and tell the user.
                     LogService.Error($"AI upscale failed for {file}; falling back to standard resize", ex);
-                    aiFallbackReason = ErrorLocalizer.MessageOrKey(ex);
+                    aiFallbackReason = ErrorLocalizer.Summary(ex);
+                aiFallbackDetail = ErrorLocalizer.TechnicalDetails(ex);
                 }
             }
 
@@ -511,7 +530,8 @@ public sealed class ImageProcessor
                     {
                         resized?.Dispose();
                         LogService.Error($"AI output unusable for {file}; falling back to standard resize", ex);
-                        aiFallbackReason = ErrorLocalizer.MessageOrKey(ex);
+                        aiFallbackReason = ErrorLocalizer.Summary(ex);
+                        aiFallbackDetail = ErrorLocalizer.TechnicalDetails(ex);
                     }
 
                     if (resized is not null)
@@ -548,7 +568,7 @@ public sealed class ImageProcessor
             }
 
             if (aiFallbackReason is not null)
-                RecordAiFallback(file, aiFallbackReason);
+                RecordAiFallback(file, aiFallbackReason, aiFallbackDetail);
         }
 
         if (uiEnabled)

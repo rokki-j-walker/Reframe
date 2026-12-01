@@ -3,6 +3,7 @@ using Xunit;
 
 namespace WallLift.Tests;
 
+[Collection(LocalizationCollection.Name)]
 public class PluralTests
 {
     [Theory]
