@@ -754,19 +754,43 @@ public partial class MainWindow : Window
                     .ToList();
             });
             long totalBytes = 0;
+            long maxSingleBytes = 0;
             foreach (var file in inputFiles)
             {
-                try { totalBytes += new FileInfo(file).Length; } catch { }
+                try
+                {
+                    var length = new FileInfo(file).Length;
+                    totalBytes += length;
+                    if (length > maxSingleBytes) maxSingleBytes = length;
+                }
+                catch { }
             }
 
-            var root = Path.GetPathRoot(resultDir);
-            if (!string.IsNullOrEmpty(root))
+            // REL-17: estimate the output (format/scale) and the AI temp
+            // volume, and check both the result and the %TEMP% drives.
+            var outputNeeded = ImageProcessor.EstimateOutputBytes(
+                totalBytes, settings.UseAi, Math.Max(1, settings.AiScale));
+            if (!HasFreeSpace(resultDir, outputNeeded, out var outputDetail))
             {
-                var drive = new DriveInfo(root);
-                if (drive.AvailableFreeSpace < totalBytes + 50L * 1024 * 1024)
+                AppDialog.Show(this,
+                    LocalizationService.T("settings.dialog.low_disk"),
+                    LocalizationService.T("common.error"),
+                    MessageBoxButton.OK, MessageBoxImage.Warning,
+                    LocalizationService.T("settings.dialog.low_disk_details", ("info", outputDetail)));
+                return;
+            }
+
+            if (settings.UseAi)
+            {
+                var tempNeeded = ImageProcessor.EstimateAiTempBytes(
+                    maxSingleBytes, Math.Max(1, settings.AiScale), settings.MaxWorkers);
+                if (!HasFreeSpace(Path.GetTempPath(), tempNeeded, out var tempDetail))
                 {
-                    AppDialog.Show(this, LocalizationService.T("settings.dialog.low_disk"),
-                        LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                    AppDialog.Show(this,
+                        LocalizationService.T("settings.dialog.low_disk_ai"),
+                        LocalizationService.T("common.error"),
+                        MessageBoxButton.OK, MessageBoxImage.Warning,
+                        LocalizationService.T("settings.dialog.low_disk_details", ("info", tempDetail)));
                     return;
                 }
             }
@@ -872,6 +896,40 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(name) || name is "." or "..") return false;
         return name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
     }
+
+    /// <summary>
+    /// Checks one location against a requirement (REL-17). The path may be on
+    /// a different drive than the source (e.g. %TEMP% on C:), so every
+    /// location is verified separately.
+    /// </summary>
+    private static bool HasFreeSpace(string directory, long requiredBytes, out string detail)
+    {
+        detail = "";
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(directory));
+            if (string.IsNullOrEmpty(root)) return true;
+
+            var drive = new DriveInfo(root);
+            const long safetyMargin = 50L * 1024 * 1024;
+            var available = drive.AvailableFreeSpace;
+            var required = requiredBytes + safetyMargin;
+            detail = LocalizationService.T("settings.dialog.low_disk_stats",
+                ("path", root),
+                ("required", FormatMegabytes(required)),
+                ("available", FormatMegabytes(available)));
+            return available >= required;
+        }
+        catch (Exception ex)
+        {
+            // A failed free-space probe must not block the start.
+            LogService.Error("Free space check failed", ex);
+            return true;
+        }
+    }
+
+    private static string FormatMegabytes(long bytes)
+        => (bytes / (1024.0 * 1024)).ToString("0", CultureInfo.InvariantCulture) + " MB";
 
     private bool TryCollectSettings(bool showErrors, out AppSettings settings)
     {

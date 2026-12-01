@@ -44,6 +44,50 @@ public sealed class ImageProcessor
         }
     }
 
+    /// <summary>
+    /// Conservative size of everything written to the result folder (REL-17).
+    /// AI upscales pixels by <c>scale²</c>; a plain resize may enlarge the
+    /// image up to the target, so double the input as a lower bound.
+    /// </summary>
+    internal static long EstimateOutputBytes(long totalInputBytes, bool useAi, int scale)
+    {
+        if (totalInputBytes <= 0) return 0;
+        try
+        {
+            checked
+            {
+                return useAi
+                    ? totalInputBytes * scale * scale
+                    : totalInputBytes * 2;
+            }
+        }
+        catch (OverflowException)
+        {
+            return long.MaxValue;
+        }
+    }
+
+    /// <summary>
+    /// Peak bytes needed in %TEMP% for the AI stage (REL-17). Workers run
+    /// concurrently, each holding an input PNG plus its 4× output.
+    /// </summary>
+    internal static long EstimateAiTempBytes(long maxSingleInputBytes, int scale, int workers)
+    {
+        if (maxSingleInputBytes <= 0) return 0;
+        var lanes = Math.Clamp(workers, 1, 64);
+        try
+        {
+            checked
+            {
+                return maxSingleInputBytes * scale * scale * lanes;
+            }
+        }
+        catch (OverflowException)
+        {
+            return long.MaxValue;
+        }
+    }
+
     public string SourceDir { get; }
     public AppSettings Settings { get; }
     public List<string> SelectedFiles { get; }
