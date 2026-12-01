@@ -46,11 +46,12 @@ public class ClipRepairTests : IDisposable
     [Fact]
     public void SizeOnlyCheckCannotSeeCorruption_ButDeepCan()
     {
-        var path = Path.Combine(ClipDir, FileName);
         try
         {
-            // Correct length, wrong content: exactly the SEC-06 blind spot.
-            File.WriteAllText(path, new string('x', 4186));
+            // All eight CLIP files present with the right sizes; config.json
+            // carries the correct length but the wrong content — exactly the
+            // SEC-06 blind spot.
+            CreateAllClipFiles(brokenConfig: true);
 
             Assert.True(AiAssetsService.IsClipModelAvailable(deep: false),
                 "size-only check must not detect corruption (documents the blind spot)");
@@ -59,7 +60,39 @@ public class ClipRepairTests : IDisposable
         }
         finally
         {
-            TryDelete(path);
+            CleanupClipFiles();
+        }
+    }
+
+    /// <summary>Creates all CLIP files at their pinned sizes (sparse, cheap).</summary>
+    private static void CreateAllClipFiles(bool brokenConfig)
+    {
+        foreach (var (name, size) in ClipFileSizes())
+        {
+            var path = Path.Combine(ClipDir, name);
+            if (brokenConfig && name == "config.json")
+            {
+                File.WriteAllText(path, new string('x', (int)size));
+                continue;
+            }
+            using var stream = new FileStream(path, FileMode.Create, FileAccess.Write);
+            stream.SetLength(size);
+        }
+    }
+
+    private static (string Name, long Size)[] ClipFileSizes() => new[]
+    {
+        ("config.json", 4186L), ("preprocessor_config.json", 316L),
+        ("tokenizer_config.json", 592L), ("special_tokens_map.json", 389L),
+        ("merges.txt", 524657L), ("vocab.json", 862328L),
+        ("tokenizer.json", 2224041L), ("pytorch_model.bin", 605247071L),
+    };
+
+    private static void CleanupClipFiles()
+    {
+        foreach (var (name, _) in ClipFileSizes())
+        {
+            try { File.Delete(Path.Combine(ClipDir, name)); } catch { }
         }
     }
 
