@@ -186,7 +186,12 @@ public partial class UpdateWindow : Window
             {
                 UseShellExecute = true,
             });
+
+            // UPD-01: the installer must not fight a running WallLift for its
+            // own exe. Closing here (after a successful start) lets Inno Setup
+            // replace the files; closing is skipped when Process.Start failed.
             Close();
+            Application.Current.Shutdown();
         }
         catch (Exception ex)
         {

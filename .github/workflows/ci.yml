@@ -49,25 +49,32 @@ jobs:
       - name: Publish
         run: dotnet publish WallLift.csproj -c Release -p:PublishProfile=win-x64
 
-      - name: Locate Inno Setup
-        id: iscc
+      - name: Install Inno Setup (pinned)
+        id: inno
         shell: pwsh
         run: |
+          # BLD-12: the runner image no longer ships Inno Setup (removed from
+          # windows-server 2025), so install a pinned version instead of
+          # relying on whatever happens to be preinstalled.
+          $version = "6.7.1"
+          choco install innosetup --version=$version -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "choco install innosetup $version failed" }
           $candidates = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
             "$env:ProgramFiles(x86)\Inno Setup 7\ISCC.exe"
           )
           $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $found) { throw "ISCC.exe not found on the runner" }
+          if (-not $found) { throw "ISCC.exe not found after installing innosetup $version" }
           "path=$found" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "Using $found"
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Using ISCC: $found (choco pin: innosetup $version)"
 
       - name: Build installer
         shell: pwsh
         run: |
           Push-Location installer
-          try { & "${{ steps.iscc.outputs.path }}" WallLift.iss }
+          try { & "${{ steps.inno.outputs.path }}" WallLift.iss }
           finally { Pop-Location }
 
       - name: Sign installer (optional)

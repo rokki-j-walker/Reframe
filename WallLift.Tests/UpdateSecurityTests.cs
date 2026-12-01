@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using WallLift.Services;
 using Xunit;
 
@@ -165,5 +167,43 @@ public class UpdateSecurityTests
     {
         // A malformed line must not throw and must not be accepted as a hash.
         Assert.Null(UpdateChecker.ParseSumsForInstaller("deadbeef  file.exe", Installer));
+    }
+
+    // ---- UPD-01: the installer must not fight a running WallLift ----
+
+    [Fact]
+    public void UpdateWindowShutsDownAfterLaunchingInstaller()
+    {
+        var projectDir = FindProjectRoot();
+        var code = File.ReadAllText(Path.Combine(projectDir, "UpdateWindow.xaml.cs"));
+
+        var start = code.IndexOf("Process.Start(", StringComparison.Ordinal);
+        var shutdown = code.IndexOf("Application.Current.Shutdown()", StringComparison.Ordinal);
+
+        Assert.True(start >= 0, "installer launch not found");
+        Assert.True(shutdown > start,
+            "the app must shut down only after the installer started successfully");
+    }
+
+    [Fact]
+    public void InstallerDeclaresAppMutex()
+    {
+        var projectDir = FindProjectRoot();
+        var iss = File.ReadAllText(Path.Combine(projectDir, "installer", "WallLift.iss"));
+
+        Assert.Contains("AppMutex=", iss);
+        Assert.Contains("CloseApplications=", iss);
+
+        // The mutex must match the one the app actually creates.
+        var mutex = WallLift.Services.SingleInstanceService.MutexName;
+        Assert.Contains("AppMutex=" + mutex, iss);
+    }
+
+    private static string FindProjectRoot()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "WallLift.csproj")))
+            dir = Path.GetDirectoryName(dir);
+        return dir ?? throw new InvalidOperationException("Project root not found.");
     }
 }

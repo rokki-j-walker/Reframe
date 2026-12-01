@@ -20,6 +20,11 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
+; UPD-01: detect the running app so the installer never replaces a locked
+; exe — it asks to close WallLift and restarts it after the update.
+AppMutex=WallLift.SingleInstance.7D2F1B7C
+CloseApplications=yes
+RestartApplications=yes
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
