@@ -263,14 +263,74 @@ public static class UpdateChecker
     }
 
     /// <summary>
-    /// Publisher pin for update installers (SEC-02). Only a signature whose
-    /// subject names this product's publisher is accepted.
+    /// Publisher pin for update installers (SEC-02/SEC-03). The signature
+    /// subject must contain an exact <c>CN=</c> or <c>O=</c> equal to
+    /// <see cref="ExpectedPublisher"/> — substrings such as
+    /// <c>CN=NotWallLift</c> or <c>CN=WallLift Project</c> are rejected.
     /// </summary>
     public const string ExpectedPublisher = "WallLift";
 
+    private static readonly string[] PublisherAttributes = { "CN", "O" };
+
     public static bool IsTrustedPublisher(string subject)
-        => !string.IsNullOrWhiteSpace(subject) &&
-           subject.Contains(ExpectedPublisher, StringComparison.OrdinalIgnoreCase);
+    {
+        if (string.IsNullOrWhiteSpace(subject)) return false;
+
+        foreach (var (key, value) in ParseDistinguishedName(subject))
+        {
+            if (!PublisherAttributes.Contains(key, StringComparer.OrdinalIgnoreCase)) continue;
+            if (value.Equals(ExpectedPublisher, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Splits an RFC 2253 distinguished name into attribute/value pairs,
+    /// honouring <c>\,</c> style escapes.
+    /// </summary>
+    internal static IEnumerable<(string Key, string Value)> ParseDistinguishedName(string subject)
+    {
+        foreach (var part in SplitUnescaped(subject, ','))
+        {
+            var trimmed = part.Trim();
+            if (trimmed.Length == 0) continue;
+
+            var eq = trimmed.IndexOf('=');
+            if (eq <= 0) continue;
+
+            var key = trimmed[..eq].Trim();
+            var value = Unescape(trimmed[(eq + 1)..].Trim());
+            if (key.Length > 0 && value.Length > 0)
+                yield return (key, value);
+        }
+    }
+
+    private static IEnumerable<string> SplitUnescaped(string text, char separator)
+    {
+        var start = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\\') { i++; continue; }
+            if (text[i] != separator) continue;
+            yield return text[start..i];
+            start = i + 1;
+        }
+        yield return text[start..];
+    }
+
+    private static string Unescape(string value)
+    {
+        if (!value.Contains('\\')) return value;
+        var sb = new System.Text.StringBuilder(value.Length);
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (value[i] == '\\' && i + 1 < value.Length) { i++; sb.Append(value[i]); }
+            else sb.Append(value[i]);
+        }
+        return sb.ToString();
+    }
 
     /// <summary>
     /// A downloaded update is launchable only when the SHA256 matched a
