@@ -261,7 +261,7 @@ public sealed class ImageProcessor
     }
 
     /// <summary>Header-only image size, used to budget AI output before decoding.</summary>
-    private static (int Width, int Height)? TryReadImageSize(string path)
+    internal static (int Width, int Height)? TryReadImageSize(string path)
     {
         try
         {
@@ -487,9 +487,14 @@ public sealed class ImageProcessor
                     try
                     {
                         var aiSize = TryReadImageSize(aiPath);
-                        if (aiSize is { } size && (long)size.Width * size.Height > MaxPixels)
+                        // REL-13: fail closed — an unreadable header must not
+                        // skip the budget check and reach the decoder.
+                        if (aiSize is null)
+                            throw new InvalidOperationException(
+                                LocalizationService.T("processor.error.ai_decode"));
+                        if ((long)aiSize.Value.Width * aiSize.Value.Height > MaxPixels)
                             throw new InvalidOperationException(LocalizationService.T("processor.error.too_large",
-                                ("width", size.Width), ("height", size.Height)));
+                                ("width", aiSize.Value.Width), ("height", aiSize.Value.Height)));
 
                         using var aiBitmap = SKBitmap.Decode(aiPath)
                             ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_decode"));

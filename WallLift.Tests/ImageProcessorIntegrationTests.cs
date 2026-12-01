@@ -298,6 +298,48 @@ public class ImageProcessorIntegrationTests
         }
     }
 
+    [Fact]
+    public void TryReadImageSize_ReturnsNullForCorruptFile()
+    {
+        // REL-13: a header we cannot read must yield null, and the caller
+        // treats null as a failure instead of decoding blindly (OOM risk).
+        var path = Path.Combine(Path.GetTempPath(), "walllift_corrupt_" + Guid.NewGuid().ToString("N") + ".png");
+        File.WriteAllBytes(path, new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6, 7, 8 });
+        try
+        {
+            Assert.Null(ImageProcessor.TryReadImageSize(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void TryReadImageSize_ReturnsNullForMissingFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "walllift_absent_" + Guid.NewGuid().ToString("N") + ".png");
+        Assert.Null(ImageProcessor.TryReadImageSize(path));
+    }
+
+    [Fact]
+    public void TryReadImageSize_ReadsRealPng()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "walllift_size_" + Guid.NewGuid().ToString("N") + ".png");
+        WritePng(path, 320, 240);
+        try
+        {
+            var size = ImageProcessor.TryReadImageSize(path);
+            Assert.NotNull(size);
+            Assert.Equal(320, size!.Value.Width);
+            Assert.Equal(240, size.Value.Height);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static string CreateTempDir()
     {
         var path = Path.Combine(Path.GetTempPath(), "walllift_test_" + Guid.NewGuid().ToString("N"));
