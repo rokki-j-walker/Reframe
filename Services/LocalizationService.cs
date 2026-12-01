@@ -125,6 +125,24 @@ public sealed class LocalizationService : INotifyPropertyChanged
 
     private static string LangDir => Path.Combine(AppContext.BaseDirectory, "lang");
 
+    /// <summary>
+    /// True when <paramref name="text"/> is a message produced by WallLift's
+    /// own localization for the current language (LOC-03). Used to tell an
+    /// already-localized exception message apart from a raw framework one.
+    /// </summary>
+    public static bool IsKnownMessage(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        lock (Instance)
+        {
+            foreach (var value in Instance._messages.Values)
+                if (string.Equals(value, text, StringComparison.Ordinal)) return true;
+            foreach (var value in BuiltInFallback.Values)
+                if (string.Equals(value, text, StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
     private static Dictionary<string, string>? ReadFile(string code)
     {
         try

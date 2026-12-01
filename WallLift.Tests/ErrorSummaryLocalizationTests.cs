@@ -83,9 +83,39 @@ public class ErrorSummaryLocalizationTests : IDisposable
     {
         // WallLift throws InvalidOperationException with an already localized
         // text, so Summary must not replace it with a generic fallback.
+        LocalizationService.Load("ru");
         var localized = LocalizationService.T("processor.error.decode");
         var summary = ErrorLocalizer.Summary(new InvalidOperationException(localized));
         Assert.Equal(localized, summary);
+        LocalizationService.Load("en");
+    }
+
+    [Fact]
+    public void RawFrameworkInvalidOperationExceptionIsNotUsedAsSummary()
+    {
+        // LOC-03: a WPF/Skia message is English — it must not become the RU
+        // summary even though the exception type matches WallLift's own.
+        LocalizationService.Load("ru");
+        var summary = ErrorLocalizer.Summary(
+            new InvalidOperationException("Index was outside the bounds of the array."));
+
+        Assert.NotEqual("Index was outside the bounds of the array.", summary);
+        Assert.Equal(LocalizationService.T("common.error_unexpected"), summary);
+        LocalizationService.Load("en");
+    }
+
+    [Fact]
+    public void CrashDialogUsesLocalizedSummaryAndKeepsRawDetails()
+    {
+        // LOC-03: App.xaml.cs must route through ErrorLocalizer, not ex.Message.
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "WallLift.csproj")))
+            dir = Path.GetDirectoryName(dir);
+        var code = File.ReadAllText(Path.Combine(dir!, "App.xaml.cs"));
+
+        Assert.Contains("ErrorLocalizer.Summary(e.Exception)", code);
+        Assert.Contains("ErrorLocalizer.TechnicalDetails(e.Exception)", code);
+        Assert.DoesNotContain("(\"error\", e.Exception.Message)", code);
     }
 
     [Fact]

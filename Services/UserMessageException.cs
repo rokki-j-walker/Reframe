@@ -88,9 +88,13 @@ public static class ErrorLocalizer
             case OperationCanceledException:
                 return LocalizationService.T("common.error_cancelled_or_timeout");
             case InvalidOperationException:
-                // WallLift throws InvalidOperationException with an already
-                // localized message (LocalizationService.T) — keep it.
-                return ex.Message;
+                // LOC-03: WallLift throws InvalidOperationException with an
+                // already-localized message (LocalizationService.T); a raw
+                // framework/Skia message is English, so fall back instead of
+                // showing it as the summary.
+                return LocalizationService.IsKnownMessage(ex.Message)
+                    ? ex.Message
+                    : LocalizationService.T(fallbackKey);
             case IOException:
                 return LocalizationService.T("common.error_io");
             default:

@@ -102,11 +102,16 @@ public partial class App : System.Windows.Application
         LogService.Error("Unhandled UI exception", e.Exception);
         try
         {
+            // LOC-03: the dialog gets a localized summary; the raw English
+            // text stays in the details pane and in the log.
             AppDialog.Show(null,
-                LocalizationService.T("app.unexpected_error", ("error", e.Exception.Message), ("log", LogService.LogDir)),
+                LocalizationService.T("app.unexpected_error",
+                    ("error", ErrorLocalizer.Summary(e.Exception)),
+                    ("log", LogService.LogDir)),
                 LocalizationService.T("app.brand"),
                 MessageBoxButton.OK,
-                MessageBoxImage.Error);
+                MessageBoxImage.Error,
+                ErrorLocalizer.TechnicalDetails(e.Exception));
         }
         catch { }
         e.Handled = true;
