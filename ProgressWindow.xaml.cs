@@ -155,11 +155,23 @@ public partial class ProgressWindow : Window
             ("count", stats.ErrorCount), ("total", stats.TotalCount), ("percent", stats.ErrorPercent));
     }
 
+    /// <summary>
+    /// PERF-08: a scroll request on every insert makes large batches janky
+    /// (up to 4 lists × 2000 items). Scroll on the first item and then only
+    /// every <paramref name="interval"/>-th one.
+    /// </summary>
+    internal static bool ShouldScroll(int totalCount, int interval = 25)
+    {
+        if (totalCount <= 1) return true;
+        if (interval <= 0) return true;
+        return totalCount % interval == 0;
+    }
+
     private static void AddItem(ListBox list, string file)
     {
         if (list.Items.Count >= 2000) return;
         list.Items.Add(file);
-        list.ScrollIntoView(file);
+        if (ShouldScroll(list.Items.Count)) list.ScrollIntoView(file);
     }
 
     private void AddError(string file, string summary, string detail)
@@ -174,7 +186,9 @@ public partial class ProgressWindow : Window
             Padding = new Thickness(4, 2, 4, 2),
         };
         ErrorsBox.Items.Add(item);
-        ErrorsBox.ScrollIntoView(item);
+        // PERF-08: errors are rarer, so they get a tighter interval.
+        if (ShouldScroll(ErrorsBox.Items.Count, interval: 5))
+            ErrorsBox.ScrollIntoView(item);
     }
 
     private void AddAiFallback(string file, string summary, string detail)
@@ -196,7 +210,8 @@ public partial class ProgressWindow : Window
             Padding = new Thickness(4, 2, 4, 2),
         };
         WarningsBox.Items.Add(item);
-        WarningsBox.ScrollIntoView(item);
+        if (ShouldScroll(WarningsBox.Items.Count, interval: 5))
+            WarningsBox.ScrollIntoView(item);
     }
 
     private void OnFinished(bool cancelled, int errors, string resultDir)
