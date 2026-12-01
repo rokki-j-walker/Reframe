@@ -813,14 +813,24 @@ public partial class MainWindow : Window
             var progress = new ProgressWindow(settings, selectedFiles, isFiles ? (folderNames[0] ?? "") : sourceFolder);
             _progressWindow = progress;
             progress.Closed += ProgressWindow_Closed;
-            Hide();
+            // REL-14: show the progress window *before* hiding this one, so a
+            // failing Show() can never leave the app invisible.
             progress.Show();
+            Hide();
         }
         catch (Exception ex)
         {
             _busy = false;
             StartButton.IsEnabled = true;
+            _progressWindow = null;
             LogService.Error("Failed to start processing", ex);
+            // REL-14: make sure the main window is visible again even when the
+            // failure happened after Hide().
+            if (!IsVisible)
+            {
+                Show();
+                Activate();
+            }
             AppDialog.Show(this, LocalizationService.T("settings.dialog.start_failed",
                     ("error", ErrorLocalizer.Describe(ex))),
                 LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Error,

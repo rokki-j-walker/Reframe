@@ -46,6 +46,24 @@ public class CloseSaveRegressionTests
     }
 
     [Fact]
+    public void ProgressIsShownBeforeMainWindowHides()
+    {
+        // REL-14: Hide() must never precede progress.Show(), otherwise a
+        // failing Show() leaves an invisible application behind.
+        var code = File.ReadAllText(Path.Combine(ProjectRoot, "MainWindow.xaml.cs"));
+        var showIndex = code.IndexOf("progress.Show();", StringComparison.Ordinal);
+        var hideIndex = code.IndexOf("Hide();", StringComparison.Ordinal);
+
+        Assert.True(showIndex >= 0, "progress.Show() not found");
+        Assert.True(hideIndex >= 0, "Hide() not found");
+        Assert.True(showIndex < hideIndex,
+            "Hide() must come after progress.Show() so the main window stays reachable on failure");
+
+        // And the recovery path must bring the main window back.
+        Assert.Contains("if (!IsVisible)", code);
+    }
+
+    [Fact]
     public void SaveSettingsPersistsWindowPlacementWithoutProcessing()
     {
         // SaveSettingsCheck=false must still keep program settings (FUN-02).
