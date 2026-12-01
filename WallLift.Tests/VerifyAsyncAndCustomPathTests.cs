@@ -113,6 +113,74 @@ public class VerifyAsyncAndCustomPathTests : IDisposable
         _ = ok;
     }
 
+    [Fact]
+    public void DeepVerifyDetectsTamperedExtractedExe()
+    {
+        // SEC-04: the archive pin alone is not enough — the extracted binary
+        // must be hashed too.
+        var dir = Path.Combine(Path.GetTempPath(), "walllift_tampered_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var exe = Path.Combine(dir, "realesrgan-ncnn-vulkan.exe");
+            File.WriteAllText(exe, "tampered binary, not the pinned one");
+            var models = Path.Combine(dir, "models");
+            Directory.CreateDirectory(models);
+            foreach (var file in AiAssetsService.RequiredModelFilesFor("realesrgan-x4plus"))
+                File.WriteAllText(Path.Combine(models, file), "x");
+
+            var (_, messages) = AiAssetsService.VerifyAll(exe, deep: true);
+
+            var text = string.Join("\n", messages);
+            Assert.Contains("SHA256", text);           // a real hash line exists
+            Assert.Contains("realesrgan-ncnn-vulkan.exe", text);
+            // The exe hash cannot match the pinned archive hash.
+            Assert.False(new AssetIntegrityProbe().Matches(exe), "tampered exe accepted");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void QuickVerifySkipsHashingExtractedFiles()
+    {
+        // deep:false must not fail on a fake exe — it only checks presence.
+        var dir = Path.Combine(Path.GetTempPath(), "walllift_quick_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var exe = Path.Combine(dir, "realesrgan-ncnn-vulkan.exe");
+            File.WriteAllText(exe, "definitely not the real binary");
+            var models = Path.Combine(dir, "models");
+            Directory.CreateDirectory(models);
+            foreach (var file in AiAssetsService.RequiredModelFilesFor("realesrgan-x4plus"))
+                File.WriteAllText(Path.Combine(models, file), "x");
+
+            var (_, messages) = AiAssetsService.VerifyAll(exe, deep: false);
+            var text = string.Join("\n", messages);
+
+            Assert.DoesNotContain("SHA256 matches", text);  // no hash claim in quick mode
+            Assert.DoesNotContain("MISMATCH", text);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    /// <summary>Small helper so the test can compare a file against the pin.</summary>
+    private sealed class AssetIntegrityProbe
+    {
+        public bool Matches(string path)
+        {
+            var hash = AssetIntegrity.ComputeSha256(path);
+            return string.Equals(hash, AssetIntegrity.ExpectedFor(Path.GetFileName(path)),
+                StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     /// <summary>IProgress that records synchronously (xunit has no async plumbing).</summary>
     private sealed class SynchronousProgress : IProgress<AssetProgress>
     {

@@ -53,6 +53,36 @@ public static class AssetIntegrity
                 "b556ac8c99757ffb677208af34bc8c6721572114111a6e0aaf5fa69ff0b8d842",
             ["pytorch_model.bin"] =
                 "a63082132ba4f97a80bea76823f544493bffa8082296d62d71581a4feff1576f",
+
+            // Files extracted from the pinned archives above (SEC-04): a
+            // tampered exe/model after extraction must be caught as well.
+            // realesrgan-ncnn-vulkan-v0.2.0-windows.zip
+            ["realesrgan-ncnn-vulkan.exe"] =
+                "07e49f7cbb4ede01ae4dd4c399d3a7e5846e3d2085c3128eff881e55cb7b1a0c",
+            // realesrgan-ncnn-vulkan-20220424-windows.zip
+            ["realesrgan-x4plus.bin"] =
+                "713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf",
+            ["realesrgan-x4plus.param"] =
+                "35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86",
+            ["realesrgan-x4plus-anime.bin"] =
+                "fe01c269cfd10cdef8e018ab66ebe750cf79c7af4d1f9c16c737e1295229bacc",
+            ["realesrgan-x4plus-anime.param"] =
+                "2b8fb6e0ae4d2d85704ca08c119a2f5ea40add4f2ecd512eb7f4cd44b6127ed4",
+            ["realesr-animevideov3-x2.bin"] =
+                "548a36f9c3f4ab8da56cd3b13badf23968bee207b396dad14d04b830e5f2ab2d",
+            ["realesr-animevideov3-x2.param"] =
+                "b88ff4f00ebf019a7fdac17fdd45a7fd3665d37509efc5baf2e4da2e24420a04",
+            ["realesr-animevideov3-x3.bin"] =
+                "548a36f9c3f4ab8da56cd3b13badf23968bee207b396dad14d04b830e5f2ab2d",
+            ["realesr-animevideov3-x3.param"] =
+                "d1a5755008791d09b57e3425fc9dd0bd26b00fdf79c606210bc0e693f8230881",
+            ["realesr-animevideov3-x4.bin"] =
+                "548a36f9c3f4ab8da56cd3b13badf23968bee207b396dad14d04b830e5f2ab2d",
+            ["realesr-animevideov3-x4.param"] =
+                "850a248e7c14c27e5bd8cf7265113a9441036a7db63963bb8aa5169d788a435e",
+            // WallLift-style-analyzer-0.1.4-windows-x64.zip
+            ["walllift-style-analyzer.exe"] =
+                "21307a7b2273b8dcd2359da4a858996e15ec4bf559b16d72c6cc252b735c1ba0",
         };
 
     public static string? ExpectedFor(string fileName)

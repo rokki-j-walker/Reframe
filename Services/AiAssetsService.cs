@@ -197,6 +197,22 @@ public static class AiAssetsService
         }
     }
 
+    /// <summary>
+    /// Hash a file that ships inside a pinned archive (SEC-04). Called only
+    /// in deep mode so the quick status pass stays cheap.
+    /// </summary>
+    private static AssetMessage? CheckExtractedFile(
+        string path, string fileName, VerifyCounter counter)
+    {
+        if (AssetIntegrity.ExpectedFor(fileName) is null) return null; // unknown: skip
+        counter.Step();
+        return AssetIntegrity.Verify(path, fileName, out _, out _)
+            ? Ok("assets.check.hash_ok", ("name", Path.GetFileName(path)),
+                ("hash", AssetIntegrity.ExpectedFor(fileName) ?? "?"))
+            : Bad("assets.check.hash_bad", ("name", Path.GetFileName(path)),
+                ("hash", AssetIntegrity.ExpectedFor(fileName) ?? "?"));
+    }
+
     public static (bool Ok, List<AssetMessage> Messages) VerifyRealEsrgan(bool deep = true)
         => VerifyRealEsrganCore(deep, null, new VerifyCounter(null, default));
 
@@ -232,6 +248,15 @@ public static class AiAssetsService
         else
         {
             messages.Add(Ok("assets.check.realesrgan_exe_ok", ("path", exe)));
+            if (deep)
+            {
+                var check = CheckExtractedFile(exe, Path.GetFileName(exe), counter);
+                if (check is { } msg)
+                {
+                    if (!msg.Ok) ok = false;
+                    messages.Add(msg);
+                }
+            }
         }
 
         var exeDir = Path.GetDirectoryName(exe);
@@ -245,12 +270,24 @@ public static class AiAssetsService
         {
             foreach (var file in RequiredModelFiles)
             {
-                counter.Step();
                 var path = Path.Combine(modelsDir, file);
                 if (!File.Exists(path) || new FileInfo(path).Length == 0)
                 {
                     ok = false;
                     messages.Add(Bad("assets.check.realesrgan_model_missing", ("path", path)));
+                    continue;
+                }
+
+                if (deep)
+                {
+                    // SEC-04: the archive may be intact while the extracted
+                    // model was replaced afterwards.
+                    var check = CheckExtractedFile(path, file, counter);
+                    if (check is { } msg)
+                    {
+                        if (!msg.Ok) ok = false;
+                        messages.Add(msg);
+                    }
                 }
             }
             if (ok) messages.Add(Ok("assets.check.realesrgan_models_ok"));
@@ -281,7 +318,9 @@ public static class AiAssetsService
 
             if (!deep)
             {
-                messages.Add(Ok("assets.check.hash_ok", ("name", name),
+                // Quick pass: no hashing happened, so do not claim a match.
+                messages.Add(Ok("assets.check.source_pinned",
+                    ("name", name), ("source", ClipRepo + "/" + name),
                     ("hash", AssetIntegrity.ExpectedFor(name) ?? "?")));
                 continue;
             }
@@ -323,6 +362,17 @@ public static class AiAssetsService
         else
         {
             messages.Add(Ok("assets.check.style_exe_ok"));
+            if (deep)
+            {
+                // SEC-04: hash the extracted binary, not only the archive.
+                var check = CheckExtractedFile(StyleAnalyzerExe,
+                    Path.GetFileName(StyleAnalyzerExe), counter);
+                if (check is { } msg)
+                {
+                    if (!msg.Ok) ok = false;
+                    messages.Add(msg);
+                }
+            }
         }
 
         if (!File.Exists(StyleAnalyzerVersionFile))
@@ -459,6 +509,9 @@ public static class AiAssetsService
             var target = Path.Combine(ClipModelDir, name);
             if (File.Exists(target) && new FileInfo(target).Length >= (long)(expectedSize * 0.8))
             {
+                // SEC-04: an already-present file is still hashed before it
+                // is trusted — a substituted download must not slip through.
+                AssetIntegrity.EnsureVerified(target, name);
                 completedBefore += new FileInfo(target).Length;
                 continue;
             }
