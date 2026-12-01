@@ -7,7 +7,7 @@
         Style="{StaticResource AppFixedWindow}"
         Title="{loc:Loc first_launch.title}"
         Icon="Assets/walllift.ico"
-        Width="440" Height="270"
+        Width="440" MinWidth="380" SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
         ShowInTaskbar="False"
         ResizeMode="NoResize">
@@ -15,7 +15,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
-            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -32,9 +32,11 @@
             <TextBlock Text="{loc:Loc first_launch.heading}" FontSize="15" FontWeight="SemiBold"
                        Foreground="{DynamicResource AppOnSurfaceBrush}" />
             <TextBlock Text="{loc:Loc first_launch.prompt}" Style="{StaticResource HintText}"
-                       Margin="0,6,0,12" />
+                       Margin="0,6,0,12" TextWrapping="Wrap" />
             <controls:AppComboBox x:Name="LanguageCombo" Style="{StaticResource AppComboBox}"
-                                  Height="36">
+                                  Height="36" MaxDropDownHeight="320"
+                                  AutomationProperties.Name="{loc:Loc titlebar.language_tooltip}"
+                                  ToolTip="{loc:Loc titlebar.language_tooltip}">
                 <controls:AppComboBox.ItemTemplate>
                     <DataTemplate>
                         <TextBlock Text="{Binding Display}" />
@@ -43,7 +45,7 @@
             </controls:AppComboBox>
         </StackPanel>
 
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="20,8,20,16">
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="20,12,20,16">
             <Button Style="{StaticResource SecondaryButton}" Click="Cancel_Click" IsCancel="True"
                     Content="{loc:Loc common.cancel}" Margin="0,0,8,0" />
             <Button Style="{StaticResource PrimaryButton}" Click="Ok_Click" IsDefault="True"

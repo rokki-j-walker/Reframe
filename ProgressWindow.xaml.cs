@@ -40,17 +40,25 @@ public partial class ProgressWindow : Window
         _processor = new ImageProcessor(sourceDir, settings, selectedFiles);
 
         StateText.Text = LocalizationService.T("progress.state.preparing");
+        CompactStateText.Text = LocalizationService.T("progress.state.preparing");
         CurrentFileText.Text = LocalizationService.T("progress.initial.file");
         TotalText.Text = LocalizationService.T("progress.total", ("done", 0), ("total", 0), ("percent", 0));
         CurrentText.Text = LocalizationService.T("progress.current.percent", ("percent", 0));
+        CompactProgressText.Text = "0 / " + _processor.Stats.TotalCount + " · 0%";
         ResultPathText.Text = LocalizationService.T("progress.folder", ("path", _processor.ResultDir));
 
-        _processor.StatusChanged += status => RunOnUi(() => StateText.Text = status);
+        _processor.StatusChanged += status => RunOnUi(() =>
+        {
+            StateText.Text = status;
+            CompactStateText.Text = status;
+        });
         _processor.TotalProgressChanged += (done, total, percent) => RunOnUi(() =>
         {
             TotalBar.Value = percent;
             CompactBar.Value = percent;
             TotalText.Text = LocalizationService.T("progress.total",
+                ("done", done), ("total", total), ("percent", percent));
+            CompactProgressText.Text = LocalizationService.T("progress.compact_total",
                 ("done", done), ("total", total), ("percent", percent));
         });
         _processor.CurrentProgressChanged += (percent, text) => RunOnUi(() =>
@@ -64,6 +72,8 @@ public partial class ProgressWindow : Window
         {
             CurrentFileText.Text = LocalizationService.T("progress.file", ("filename", file));
             CurrentFileText.ToolTip = file;
+            CompactFileText.Text = file;
+            CompactFileText.ToolTip = file;
         });
         _processor.FileCopied += file => RunOnUi(() => AddItem(CopiedBox, file));
         _processor.FileProcessed += file => RunOnUi(() => AddItem(ProcessedBox, file));
@@ -84,10 +94,29 @@ public partial class ProgressWindow : Window
         ProgressContentGrid.Width = Math.Clamp(ActualWidth - 32, 600, 1100);
     }
 
+    /// <summary>
+    /// Small batches do not need a 600-dip tall window: shrink it so the
+    /// three lists are not almost empty (VIS-15). Large batches keep the
+    /// default height and scroll inside MaxHeight-bounded lists.
+    /// </summary>
+    private void ApplyAdaptiveHeight()
+    {
+        var total = _processor.Stats.TotalCount;
+        if (total <= 0 || total > 3) return;
+        if (WindowState != WindowState.Normal) return;
+
+        _normalMinHeight = 360;
+        MinHeight = 360;
+        Height = 420;
+        _normalHeight = 420;
+        UpdateContentWidth();
+    }
+
     private async void ProgressWindow_Loaded(object sender, RoutedEventArgs e)
     {
         if (_compact) SetCompact(false);
         UpdateContentWidth();
+        ApplyAdaptiveHeight();
         try
         {
             _runTask = _processor.RunAsync();
