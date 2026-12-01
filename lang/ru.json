@@ -293,6 +293,8 @@
     "common.threads.many": "{count} потоков",
     "progress.error_report": "Отчёт об ошибках: {path}",
     "progress.compact_total": "{done}/{total} · {percent}%",
+    "progress.warnings_header": "Предупреждения",
+    "progress.warnings_header_count": "Предупреждения ({count})",
     "common.error_unexpected": "Непредвиденная ошибка. Подробности в журнале.",
     "common.network_error": "Ошибка сети ({status}). Проверьте подключение и повторите попытку.",
     "update.check_failed": "Не удалось проверить обновления.",

@@ -293,6 +293,8 @@
     "common.threads.many": "{count} threads",
     "progress.error_report": "Error report: {path}",
     "progress.compact_total": "{done}/{total} · {percent}%",
+    "progress.warnings_header": "Warnings",
+    "progress.warnings_header_count": "Warnings ({count})",
     "common.error_unexpected": "Unexpected error. See the log for details.",
     "common.network_error": "Network error ({status}). Check your connection and try again.",
     "update.check_failed": "Failed to check for updates.",

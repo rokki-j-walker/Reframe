@@ -178,7 +178,14 @@ public partial class ProgressWindow : Window
 
     private void AddAiFallback(string file, string reason)
     {
-        if (ErrorsBox.Items.Count >= 2000) return;
+        // VIS-18: warnings never go into ErrorsBox — the header says
+        // "Errors: 0" while the list showed a row, which read as a bug.
+        if (_closed || WarningsBox is null) return;
+        WarningsColumn.Width = new GridLength(1, GridUnitType.Star);
+        WarningsCard.Visibility = Visibility.Visible;
+        WarningsHeader.Text = LocalizationService.T("progress.warnings_header_count",
+            ("count", WarningsBox.Items.Count + 1));
+        if (WarningsBox.Items.Count >= 2000) return;
         var item = new ListBoxItem
         {
             Content = LocalizationService.T("progress.ai_fallback_short", ("filename", file)),
@@ -186,8 +193,8 @@ public partial class ProgressWindow : Window
             Foreground = TryFindResource("AppWarningBrush") as Brush ?? Brushes.Orange,
             Padding = new Thickness(4, 2, 4, 2),
         };
-        ErrorsBox.Items.Add(item);
-        ErrorsBox.ScrollIntoView(item);
+        WarningsBox.Items.Add(item);
+        WarningsBox.ScrollIntoView(item);
     }
 
     private void OnFinished(bool cancelled, int errors, string resultDir)
