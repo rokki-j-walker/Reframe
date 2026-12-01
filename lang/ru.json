@@ -293,6 +293,7 @@
     "update.hash_ok": "SHA256: {hash}",
     "update.hash_details": "Скачано: {hash}\nОжидалось: {expected}",
     "update.signed_by": "Подпись: {subject}",
+    "update.revocation_offline": "Список отзыва сертификатов недоступен, статус подписи не подтверждён. Запускайте только если вы доверяете этому релизу.",
     "app.shortcuts": "Горячие клавиши:\nCtrl+O — выбрать исходную папку\nCtrl+Enter — начать обработку\nF1 — эта справка",
     "common.threads.one": "{count} поток",
     "common.threads.few": "{count} потока",

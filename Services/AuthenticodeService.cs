@@ -8,6 +8,19 @@ public static class AuthenticodeService
 {
     private static readonly Guid GenericVerifyV2 = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
 
+    // SEC-05: chain revocation must be checked; only the "cannot reach the
+    // revocation server" HRESULTs degrade to a warning instead of a failure.
+    private const uint WtdRevokeWholeChain = 2;
+    private const uint CryptERevoked = 0x80092000;
+    private const uint CryptENoRevocationCheck = 0x80092010;
+    private const uint CryptERevocationOffline = 0x80092012;
+
+    /// <param name="RevocationOffline">
+    /// The signature is valid but the revocation server could not be reached;
+    /// the caller must surface this as an explicit warning (SEC-05).
+    /// </param>
+    public sealed record AuthenticodeResult(bool Ok, string Subject, string Error, bool RevocationOffline = false);
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct WintrustFileInfo
     {
@@ -38,10 +51,10 @@ public static class AuthenticodeService
     private static extern uint WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid actionId,
         IntPtr data);
 
-    public static (bool Ok, string Subject, string Error) Verify(string path)
+    public static AuthenticodeResult Verify(string path)
     {
         if (!System.IO.File.Exists(path))
-            return (false, "", "File was not found.");
+            return new AuthenticodeResult(false, "", "File was not found.");
 
         var fileInfo = new WintrustFileInfo
         {
@@ -56,18 +69,18 @@ public static class AuthenticodeService
             var data = new WintrustData
             {
                 Size = (uint)Marshal.SizeOf<WintrustData>(),
-                UiChoice = 2,             // WTD_UI_NONE
-                RevocationChecks = 0,     // WTD_REVOKE_NONE
-                UnionChoice = 1,          // WTD_CHOICE_FILE
+                UiChoice = 2,                  // WTD_UI_NONE
+                RevocationChecks = WtdRevokeWholeChain, // SEC-05: was NONE
+                UnionChoice = 1,               // WTD_CHOICE_FILE
                 File = filePtr,
-                StateAction = 1,          // WTD_STATEACTION_VERIFY
+                StateAction = 1,               // WTD_STATEACTION_VERIFY
             };
             Marshal.StructureToPtr(data, dataPtr, false);
 
             var result = WinVerifyTrust(IntPtr.Zero, GenericVerifyV2, dataPtr);
 
             data = Marshal.PtrToStructure<WintrustData>(dataPtr);
-            data.StateAction = 2;         // WTD_STATEACTION_CLOSE
+            data.StateAction = 2;              // WTD_STATEACTION_CLOSE
             Marshal.StructureToPtr(data, dataPtr, false);
             WinVerifyTrust(IntPtr.Zero, GenericVerifyV2, dataPtr);
 
@@ -79,13 +92,26 @@ public static class AuthenticodeService
             }
             catch { }
 
-            return result == 0
-                ? (true, subject, "")
-                : (false, subject, $"WinVerifyTrust returned 0x{result:X8}.");
+            if (result == 0)
+                return new AuthenticodeResult(true, subject, "");
+
+            // SEC-05: an unreachable revocation endpoint is not proof of
+            // forgery — accept it with an explicit warning. A revoked
+            // certificate (CRYPT_E_REVOKED) still fails hard.
+            if (result is CryptENoRevocationCheck or CryptERevocationOffline)
+            {
+                LogService.Warning(
+                    $"Authenticode: revocation status unavailable for {path} (0x{result:X8}); " +
+                    "accepting the signature with a warning.");
+                return new AuthenticodeResult(true, subject,
+                    $"Revocation status unavailable (0x{result:X8}).", RevocationOffline: true);
+            }
+
+            return new AuthenticodeResult(false, subject, $"WinVerifyTrust returned 0x{result:X8}.");
         }
         catch (Exception ex)
         {
-            return (false, "", ex.Message);
+            return new AuthenticodeResult(false, "", ex.Message);
         }
         finally
         {

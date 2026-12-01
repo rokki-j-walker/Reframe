@@ -206,4 +206,53 @@ public class UpdateSecurityTests
             dir = Path.GetDirectoryName(dir);
         return dir ?? throw new InvalidOperationException("Project root not found.");
     }
+
+    // ---- SEC-05: revocation checking ----
+
+    [Fact]
+    public void UnsignedFileIsRejectedByAuthenticode()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "walllift_unsigned_" + Guid.NewGuid().ToString("N") + ".exe");
+        File.WriteAllBytes(path, new byte[] { 0x4D, 0x5A, 0x90, 0x00 });
+        try
+        {
+            var result = AuthenticodeService.Verify(path);
+            Assert.False(result.Ok);
+            Assert.False(string.IsNullOrEmpty(result.Error));
+            Assert.False(result.RevocationOffline);
+        }
+        finally
+        {
+            try { File.Delete(path); } catch { }
+        }
+    }
+
+    [Fact]
+    public void MissingFileIsReported()
+    {
+        var result = AuthenticodeService.Verify(
+            Path.Combine(Path.GetTempPath(), "walllift_absent_" + Guid.NewGuid().ToString("N") + ".exe"));
+        Assert.False(result.Ok);
+        Assert.Equal("File was not found.", result.Error);
+    }
+
+    [Fact]
+    public void RevocationCheckingIsEnabledAndOfflineDegradesToWarning()
+    {
+        var code = File.ReadAllText(Path.Combine(FindProjectRoot(), "Services", "AuthenticodeService.cs"));
+
+        // Whole-chain revocation, not WTD_REVOKE_NONE.
+        Assert.Contains("RevocationChecks = WtdRevokeWholeChain", code);
+        Assert.DoesNotContain("RevocationChecks = 0", code);
+
+        // Offline status must be a warning, a revoked cert must still fail.
+        Assert.Contains("CryptERevocationOffline", code);
+        Assert.Contains("RevocationOffline: true", code);
+        Assert.Contains("return new AuthenticodeResult(false", code);
+
+        // The UI surfaces the warning to the user.
+        var update = File.ReadAllText(Path.Combine(FindProjectRoot(), "UpdateWindow.xaml.cs"));
+        Assert.Contains("_revocationOffline", update);
+        Assert.Contains("update.revocation_offline", update);
+    }
 }

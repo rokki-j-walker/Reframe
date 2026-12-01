@@ -16,6 +16,7 @@ public partial class UpdateWindow : Window
     private bool _signatureOk = true;
     private string _signatureSubject = "";
     private string _signatureError = "";
+    private bool _revocationOffline;
     private bool _downloading;
 
     public UpdateWindow()
@@ -118,6 +119,7 @@ public partial class UpdateWindow : Window
             _signatureOk = signature.Ok;
             _signatureSubject = signature.Subject;
             _signatureError = signature.Error;
+            _revocationOffline = signature.RevocationOffline;
 
             var verdict = UpdateChecker.ValidateInstaller(
                 _update.ExpectedSha256, _downloadedHash, _signatureOk, _signatureSubject);
@@ -144,6 +146,13 @@ public partial class UpdateWindow : Window
             StatusText.Text = LocalizationService.T("update.downloaded");
             ProgressText.Text = LocalizationService.T("update.hash_ok", ("hash", _downloadedHash));
             ErrorText.Text = LocalizationService.T("update.signed_by", ("subject", _signatureSubject));
+            if (_revocationOffline)
+            {
+                // SEC-05: the revocation server was unreachable — the user
+                // still has to confirm the launch below, now with a reason.
+                ErrorText.Text += "\n" + LocalizationService.T("update.revocation_offline");
+                ErrorText.ToolTip = _signatureError;
+            }
 
             LaunchButton.Visibility = Visibility.Visible;
             DownloadButton.Visibility = Visibility.Collapsed;

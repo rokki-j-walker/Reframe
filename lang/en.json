@@ -293,6 +293,7 @@
     "update.hash_ok": "SHA256: {hash}",
     "update.hash_details": "Downloaded: {hash}\nExpected: {expected}",
     "update.signed_by": "Signed by: {subject}",
+    "update.revocation_offline": "The certificate revocation list could not be reached, so the signature status is unconfirmed. Launch only if you trust this release.",
     "app.shortcuts": "Shortcuts:\nCtrl+O — choose source folder\nCtrl+Enter — start processing\nF1 — this help",
     "common.threads.one": "{count} thread",
     "common.threads.few": "{count} threads",
