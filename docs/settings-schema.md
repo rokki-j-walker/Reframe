@@ -4,7 +4,7 @@
 
 | Ключ | Тип | По умолчанию | Описание |
 |---|---|---|---|
-| `schema_version` | int | 2 | Версия схемы |
+| `schema_version` | int | 3 | Версия схемы (2 → 3: legacy-ключи в `settings.json.legacy.json`) |
 | `last_folder` | string | "" | Последняя исходная папка |
 | `source_mode` | string | folder | `folder` / `files` |
 | `min_width` | int | 2560 | Минимальная ширина |
@@ -33,4 +33,7 @@
 | `ai_cooldown_seconds` | double | 0.5 | Пауза |
 | `ai_exe_path` | string | "" | Real-ESRGAN exe |
 
-Старые ключи Python (`theme_mode`, `theme_id`, `color_theme`, `size_preset`) сохраняются, но не используются.
+Старые ключи Python (`theme_mode`, `theme_id`, `color_theme`, `size_preset`) при
+миграции **schema 2 → 3** переносятся в `settings.json.legacy.json` и удаляются
+из основного файла; повторно они не записываются. Неизвестные ключи при этом
+сохраняются (merge-save).

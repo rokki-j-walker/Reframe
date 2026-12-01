@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using WallLift.Models;
@@ -15,8 +16,15 @@ namespace WallLift.Services;
 /// </summary>
 public static class SettingsStorage
 {
-    private const int CurrentSchemaVersion = 2;
+    private const int CurrentSchemaVersion = 3;
     private static readonly object Sync = new();
+
+    /// <summary>
+    /// Python-era keys that are no longer read by the app. They are archived
+    /// once (schema 2 → 3) and then dropped, never rewritten (REG-03).
+    /// </summary>
+    private static readonly string[] LegacyKeys =
+        { "theme_mode", "theme_id", "color_theme", "size_preset" };
 
     public static string SettingsDir
     {
@@ -53,13 +61,71 @@ public static class SettingsStorage
 
     public static string SettingsFile => Path.Combine(SettingsDir, "settings.json");
     public static string BackupFile => SettingsFile + ".bak";
+    public static string LegacyArchiveFile => SettingsFile + ".legacy.json";
+
+    /// <summary>
+    /// Schema 2 → 3: archive the Python-era keys into
+    /// <c>settings.json.legacy.json</c> and drop them from the live file.
+    /// Returns the keys that were archived (empty when nothing to do).
+    /// </summary>
+    /// <remarks>Caller must hold <see cref="Sync"/>.</remarks>
+    internal static List<string> MigrateLegacyKeys(JsonObject root, string? archiveFile = null)
+    {
+        archiveFile ??= LegacyArchiveFile;
+        var version = GetInt(root, "schema_version", 1);
+        var present = LegacyKeys.Where(root.ContainsKey).ToList();
+        if (version >= CurrentSchemaVersion && present.Count == 0)
+            return new List<string>();
+
+        if (present.Count > 0)
+        {
+            try
+            {
+                var archive = new JsonObject
+                {
+                    ["archived_at"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture),
+                    ["from_schema"] = version,
+                };
+                foreach (var key in present)
+                {
+                    archive[key] = root[key]?.DeepClone();
+                    root.Remove(key);
+                }
+
+                var existing = new JsonObject();
+                if (File.Exists(archiveFile))
+                {
+                    var parsed = JsonNode.Parse(File.ReadAllText(archiveFile)) as JsonObject;
+                    if (parsed is not null) existing = parsed;
+                }
+
+                existing[DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)] = archive;
+                File.WriteAllText(archiveFile,
+                    existing.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                LogService.Info("Archived legacy settings keys: " + string.Join(", ", present));
+            }
+            catch (Exception ex)
+            {
+                // Never block a save on the archive; the keys are still dropped
+                // so they cannot be resurrected by the merge.
+                LogService.Error("Failed to archive legacy settings keys", ex);
+            }
+        }
+
+        root["schema_version"] = CurrentSchemaVersion;
+        return present;
+    }
+
+    /// <summary>True when the JSON still carries Python-era keys (REG-03).</summary>
+    internal static bool HasLegacyKeys(JsonObject root)
+        => LegacyKeys.Any(root.ContainsKey);
 
     public static AppSettings LoadSettings()
     {
         var root = LoadObject();
         var s = new AppSettings
         {
-            SchemaVersion = GetInt(root, "schema_version", CurrentSchemaVersion),
+            SchemaVersion = GetInt(root, "schema_version", 1),
             LastFolder = GetString(root, "last_folder", ""),
             MinWidth = GetInt(root, "min_width", 2560),
             MinHeight = GetInt(root, "min_height", 1080),
@@ -122,6 +188,7 @@ public static class SettingsStorage
         lock (Sync)
         {
             var root = LoadObject();
+            MigrateLegacyKeys(root);
             root["schema_version"] = CurrentSchemaVersion;
 
             // Program settings are always persisted.
@@ -170,6 +237,7 @@ public static class SettingsStorage
         lock (Sync)
         {
             var root = LoadObject();
+            MigrateLegacyKeys(root);
             root[key] = ToNode(value);
             WriteAtomic(root);
         }

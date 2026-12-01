@@ -36,7 +36,7 @@ public class AppSettings
     public double WindowTop { get; set; } = double.NaN;
     public double WindowWidth { get; set; } = 920;
     public double WindowHeight { get; set; } = 580;
-    public int SchemaVersion { get; set; } = 2;
+    public int SchemaVersion { get; set; } = 3;
 
     public AppSettings Clone() => (AppSettings)MemberwiseClone();
 }
