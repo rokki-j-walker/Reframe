@@ -11,6 +11,8 @@
         WindowStartupLocation="CenterScreen"
         ShowInTaskbar="False"
         ResizeMode="NoResize">
+    <!-- VIS-19: CenterScreen = primary monitor on purpose (no saved position
+         yet); WALLLIFT_TEST_SCREEN moves it to the secondary display. -->
 
     <Grid>
         <Grid.RowDefinitions>

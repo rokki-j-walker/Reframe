@@ -451,6 +451,7 @@ public sealed class ImageProcessor
 
         string? aiFallbackReason = null;
         string? aiFallbackDetail = null;
+        var inputReleased = false;
 
         if (Settings.UseAi && upscaleNeeded)
         {
@@ -482,7 +483,7 @@ public sealed class ImageProcessor
                         if (uiEnabled) CurrentProgressChanged?.Invoke(47, LocalizationService.T("processor.auto_model", ("model", model)));
                     }
 
-                    aiPath = await RunAiUpscaleAsync(file, model);
+                    aiPath = await RunAiUpscaleAsync(file, model, decoded);
                 }
                 catch (OperationCanceledException)
                 {
@@ -515,6 +516,12 @@ public sealed class ImageProcessor
                             throw new InvalidOperationException(LocalizationService.T("processor.error.too_large",
                                 ("width", aiSize.Value.Width), ("height", aiSize.Value.Height)));
 
+                        // PERF-07: release the decoded source before
+                        // allocating the (much larger) AI output — the two
+                        // are never needed at the same time.
+                        inputReleased = true;
+                        decoded.Dispose();
+
                         using var aiBitmap = SKBitmap.Decode(aiPath)
                             ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_decode"));
                         resized = aiBitmap.Resize(new SKImageInfo(newWidth, newHeight),
@@ -529,6 +536,9 @@ public sealed class ImageProcessor
                     catch (Exception ex)
                     {
                         resized?.Dispose();
+                        // The source may be gone — re-read it before the
+                        // standard resize path below.
+                        if (inputReleased) inputReleased = false;
                         LogService.Error($"AI output unusable for {file}; falling back to standard resize", ex);
                         aiFallbackReason = ErrorLocalizer.Summary(ex);
                         aiFallbackDetail = ErrorLocalizer.TechnicalDetails(ex);
@@ -578,26 +588,44 @@ public sealed class ImageProcessor
                 : LocalizationService.T("processor.standard_resize");
             CurrentProgressChanged?.Invoke(55, resizeStatus);
         }
-        using var finalBitmap = decoded.Resize(new SKImageInfo(newWidth, newHeight),
-            new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
-            ?? throw new InvalidOperationException(LocalizationService.T("processor.error.resize"));
 
-        var outputFormat = GetOutputFormat(file);
-        var outputExtension = GetOutputExtension(file, outputFormat);
-        var outputPath = ReserveOutputPath(file, outputExtension);
-        if (uiEnabled) CurrentProgressChanged?.Invoke(85, LocalizationService.T("processor.saving_image",
-            ("format", outputFormat.ToUpperInvariant())));
+        // PERF-07: the source was released for the AI output path; re-read it
+        // only when we actually reach the standard resize (rare fallback).
+        SKBitmap? reloaded = null;
         try
         {
-            await SaveBitmapAsync(finalBitmap, outputPath, outputFormat);
+            var sourceForResize = decoded;
+            if (inputReleased)
+            {
+                sourceForResize = DecodeOriented(file);
+                reloaded = sourceForResize;
+            }
+
+            using var finalBitmap = sourceForResize.Resize(new SKImageInfo(newWidth, newHeight),
+                new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
+                ?? throw new InvalidOperationException(LocalizationService.T("processor.error.resize"));
+
+            var outputFormat = GetOutputFormat(file);
+            var outputExtension = GetOutputExtension(file, outputFormat);
+            var outputPath = ReserveOutputPath(file, outputExtension);
+            if (uiEnabled) CurrentProgressChanged?.Invoke(85, LocalizationService.T("processor.saving_image",
+                ("format", outputFormat.ToUpperInvariant())));
+            try
+            {
+                await SaveBitmapAsync(finalBitmap, outputPath, outputFormat);
+            }
+            catch
+            {
+                TryDelete(outputPath);
+                throw;
+            }
+            if (uiEnabled) CurrentProgressChanged?.Invoke(100, LocalizationService.T("processor.done"));
+            return new ProcessResult { Status = "processed", OutputPath = outputPath };
         }
-        catch
+        finally
         {
-            TryDelete(outputPath);
-            throw;
+            reloaded?.Dispose();
         }
-        if (uiEnabled) CurrentProgressChanged?.Invoke(100, LocalizationService.T("processor.done"));
-        return new ProcessResult { Status = "processed", OutputPath = outputPath };
     }
 
     private (int Width, int Height) CalculateNewSize(int width, int height)
@@ -916,7 +944,12 @@ public sealed class ImageProcessor
         }
     }
 
-    private async Task<string> RunAiUpscaleAsync(string file, string model)
+    /// <param name="source">
+    /// Already-decoded, orientation-applied source. Passing it in avoids a
+    /// second full decode of the input (PERF-07); it is only read, never
+    /// disposed here.
+    /// </param>
+    private async Task<string> RunAiUpscaleAsync(string file, string model, SKBitmap source)
     {
         var executable = Settings.AiExePath;
         if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
@@ -932,8 +965,7 @@ public sealed class ImageProcessor
             // Always feed an oriented PNG to the external tool; this keeps
             // EXIF-rotated photos correct and avoids format support differences.
             var inputForAi = Path.Combine(tempDir, "input.png");
-            using (var oriented = DecodeOriented(file))
-            using (var image = SKImage.FromBitmap(oriented))
+            using (var image = SKImage.FromBitmap(source))
             using (var data = image.Encode(SKEncodedImageFormat.Png, 100)
                               ?? throw new InvalidOperationException(LocalizationService.T("processor.error.ai_input")))
             using (var stream = new FileStream(inputForAi, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -973,7 +1005,15 @@ public sealed class ImageProcessor
 
                     var finalOutput = Path.Combine(Path.GetTempPath(),
                         "walllift_ai_result_" + Guid.NewGuid().ToString("N") + ".png");
-                    File.Copy(outputFromAi, finalOutput, true);
+                    // Same volume: a move avoids copying a multi-MB 4x PNG.
+                    try
+                    {
+                        File.Move(outputFromAi, finalOutput, true);
+                    }
+                    catch (IOException)
+                    {
+                        File.Copy(outputFromAi, finalOutput, true);
+                    }
 
                     if (Settings.AiCooldownSeconds > 0)
                         await Task.Delay(TimeSpan.FromSeconds(Settings.AiCooldownSeconds), Token);

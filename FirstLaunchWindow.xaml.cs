@@ -10,6 +10,10 @@ public partial class FirstLaunchWindow : Window
     {
         InitializeComponent();
         WindowChromeHelper.Attach(this, fixedSize: true);
+        // VIS-19: CenterScreen anchors to the primary monitor deliberately —
+        // MainWindow has no saved position yet, so primary is the predictable
+        // choice. In test mode the window is moved to the secondary screen.
+        WindowPlacement.ApplyTestScreenIfRequested(this);
         var languages = LocalizationService.ListLanguages();
         LanguageCombo.ItemsSource = languages;
         LanguageCombo.SelectedItem =
