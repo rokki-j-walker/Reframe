@@ -325,6 +325,7 @@
     "assets.check.style_version_missing": "Файл версии анализатора стиля не найден: {path}",
     "assets.check.style_version_mismatch": "Версия анализатора стиля не совпадает: найдено {found}, ожидалось {expected}",
     "assets.check.custom_exe": "Пользовательский исполняемый файл Real-ESRGAN: {path}\nВстроенные архивы для этого пути не проверяются.",
+    "assets.check.custom_not_pinned": "Пользовательская сборка: SHA256 для этих файлов не закреплён, проверяются только наличие и выбранная модель.",
     "assets.check.source_pinned": "Источник: {source}\nSHA256: {hash}\nФайл ещё не скачан — контрольная сумма будет проверена при загрузке.",
     "assets.check.hash_ok": "SHA256 совпадает: {name}\n{hash}",
     "assets.check.hash_bad": "SHA256 НЕ совпал: {name}\nОжидалось: {hash}\nФайл повреждён или подменён — удалите его и скачайте заново.",

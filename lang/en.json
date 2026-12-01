@@ -325,6 +325,7 @@
     "assets.check.style_version_missing": "Style analyzer version file is missing: {path}",
     "assets.check.style_version_mismatch": "Style analyzer version mismatch: found {found}, expected {expected}",
     "assets.check.custom_exe": "Custom Real-ESRGAN executable: {path}\nThe bundled archives are not checked for this path.",
+    "assets.check.custom_not_pinned": "Custom build: SHA256 is not pinned for these files, so only presence and the selected model are checked.",
     "assets.check.source_pinned": "Source: {source}\nSHA256: {hash}\nNot downloaded yet — the checksum is verified during download.",
     "assets.check.hash_ok": "SHA256 matches: {name}\n{hash}",
     "assets.check.hash_bad": "SHA256 MISMATCH: {name}\nExpected: {hash}\nThe file is corrupted or tampered with — delete it and download again.",

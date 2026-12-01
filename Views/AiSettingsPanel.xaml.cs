@@ -181,7 +181,10 @@ public partial class AiSettingsPanel : UserControl
             });
 
             var report = await Task.Run(
-                () => AiAssetsService.VerifyAll(exe, deep: true, progress, token), token);
+                () => AiAssetsService.VerifyAll(exe, deep: true, progress, token,
+                    ModelCombo.SelectedItem?.ToString(),
+                    int.TryParse(ScaleCombo.SelectedItem?.ToString(), out var sc) ? sc : 4),
+                token);
             if (_closed) return;
 
             DownloadStatusText.Text = LocalizationService.T("ai.verify_done");

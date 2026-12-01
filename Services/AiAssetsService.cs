@@ -214,10 +214,10 @@ public static class AiAssetsService
     }
 
     public static (bool Ok, List<AssetMessage> Messages) VerifyRealEsrgan(bool deep = true)
-        => VerifyRealEsrganCore(deep, null, new VerifyCounter(null, default));
+        => VerifyRealEsrganCore(deep, null, new VerifyCounter(null, default), null, 4);
 
     internal static (bool Ok, List<AssetMessage> Messages) VerifyRealEsrganCore(
-        bool deep, string? exePath, VerifyCounter counter)
+        bool deep, string? exePath, VerifyCounter counter, string? model, int scale)
     {
         var messages = new List<AssetMessage>();
         var ok = true;
@@ -234,8 +234,10 @@ public static class AiAssetsService
         else
         {
             // AI-02: a custom executable lives outside our install folder, so
-            // report its path instead of the default archives.
+            // report its path instead of the default archives. AI-03: never
+            // compare a custom build against the pinned default hashes.
             messages.Add(Ok("assets.check.custom_exe", ("path", exePath)));
+            messages.Add(Ok("assets.check.custom_not_pinned"));
         }
         if (messages.Any(m => !m.Ok)) ok = false;
 
@@ -248,8 +250,10 @@ public static class AiAssetsService
         else
         {
             messages.Add(Ok("assets.check.realesrgan_exe_ok", ("path", exe)));
-            if (deep)
+            if (deep && isDefaultExe)
             {
+                // SEC-04: hash the extracted binary — but only for our own
+                // installation; a custom build legitimately differs.
                 var check = CheckExtractedFile(exe, Path.GetFileName(exe), counter);
                 if (check is { } msg)
                 {
@@ -266,7 +270,7 @@ public static class AiAssetsService
             ok = false;
             messages.Add(Bad("assets.check.realesrgan_models_missing", ("path", modelsDir ?? exe)));
         }
-        else
+        else if (isDefaultExe)
         {
             foreach (var file in RequiredModelFiles)
             {
@@ -290,6 +294,33 @@ public static class AiAssetsService
                     }
                 }
             }
+            if (ok) messages.Add(Ok("assets.check.realesrgan_models_ok"));
+        }
+        else
+        {
+            // AI-03: a custom build may ship a subset; require only the model
+            // the user actually selected (or any model when unspecified).
+            var required = model is null
+                ? Array.Empty<string>()
+                : RequiredModelFilesFor(model, scale);
+
+            foreach (var file in required)
+            {
+                var path = Path.Combine(modelsDir, file);
+                if (!File.Exists(path) || new FileInfo(path).Length == 0)
+                {
+                    ok = false;
+                    messages.Add(Bad("assets.check.realesrgan_model_missing", ("path", path)));
+                }
+            }
+
+            if (required.Length == 0 &&
+                !Directory.EnumerateFiles(modelsDir, "*.bin", SearchOption.TopDirectoryOnly).Any())
+            {
+                ok = false;
+                messages.Add(Bad("assets.check.realesrgan_models_missing", ("path", modelsDir)));
+            }
+
             if (ok) messages.Add(Ok("assets.check.realesrgan_models_ok"));
         }
 
@@ -409,11 +440,13 @@ public static class AiAssetsService
         string? exePath = null,
         bool deep = true,
         IProgress<AssetProgress>? progress = null,
-        CancellationToken token = default)
+        CancellationToken token = default,
+        string? model = null,
+        int scale = 4)
     {
         var counter = new VerifyCounter(progress, token);
         token.ThrowIfCancellationRequested();
-        var real = VerifyRealEsrganCore(deep, exePath, counter);
+        var real = VerifyRealEsrganCore(deep, exePath, counter, model, scale);
         token.ThrowIfCancellationRequested();
         var clip = VerifyClipCore(deep, counter);
         token.ThrowIfCancellationRequested();

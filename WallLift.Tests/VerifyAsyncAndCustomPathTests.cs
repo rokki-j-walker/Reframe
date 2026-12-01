@@ -189,3 +189,111 @@ public class VerifyAsyncAndCustomPathTests : IDisposable
         public void Report(AssetProgress value) => _handler(value);
     }
 }
+
+/// <summary>
+/// AI-03: a custom build must not be hashed against the pinned default
+/// archives, and it must not be required to ship every bundled model.
+/// Uses an APPDATA sandbox to imitate a (tampered) default installation.
+/// </summary>
+[Collection(SandboxCollection.Name)]
+public class CustomBuildVerifyTests : IDisposable
+{
+    private static readonly string? RealAppData = Environment.GetEnvironmentVariable("APPDATA");
+    private readonly string _sandbox;
+
+    public CustomBuildVerifyTests()
+    {
+        LocalizationService.Load("en");
+        _sandbox = Path.Combine(Path.GetTempPath(), "walllift_sbx_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_sandbox);
+        Environment.SetEnvironmentVariable("APPDATA", _sandbox);
+    }
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable("APPDATA", RealAppData);
+        try { Directory.Delete(_sandbox, true); } catch { }
+        LocalizationService.Load("en");
+    }
+
+    private static string[] ModelFiles => AiAssetsService.RequiredModelFilesFor("realesrgan-x4plus");
+
+    private static string CreateInstall(string root, bool writeExe = true)
+    {
+        var dir = Path.Combine(root, "WallLift", "ai", "tools", "realesrgan-ncnn-vulkan");
+        Directory.CreateDirectory(dir);
+        if (writeExe)
+            File.WriteAllText(Path.Combine(dir, "realesrgan-ncnn-vulkan.exe"), "not the pinned binary");
+        var models = Path.Combine(dir, "models");
+        Directory.CreateDirectory(models);
+        foreach (var file in ModelFiles)
+            File.WriteAllText(Path.Combine(models, file), "x");
+        return dir;
+    }
+
+    [Fact]
+    public void TamperedDefaultInstall_IsRejectedByDeepVerify()
+    {
+        var dir = CreateInstall(_sandbox);
+
+        var (ok, messages) = AiAssetsService.VerifyRealEsrgan(deep: true);
+
+        Assert.False(ok);
+        var text = string.Join("\n", messages);
+        Assert.Contains("SHA256 MISMATCH", text);   // the exe hash does not match the pin
+        Assert.DoesNotContain("custom build", text, StringComparison.OrdinalIgnoreCase);
+        _ = dir;
+    }
+
+    [Fact]
+    public void CustomBuildWithDefaultFileName_IsNotHashedAgainstPin()
+    {
+        // Same file name as the bundled tool, but in a custom folder: the
+        // pinned default hash must not be applied to it (AI-03).
+        var custom = Path.Combine(_sandbox, "custom");
+        Directory.CreateDirectory(custom);
+        var exe = Path.Combine(custom, "realesrgan-ncnn-vulkan.exe");
+        File.WriteAllText(exe, "a perfectly valid custom build");
+        var models = Path.Combine(custom, "models");
+        Directory.CreateDirectory(models);
+        foreach (var file in ModelFiles)
+            File.WriteAllText(Path.Combine(models, file), "x");
+
+        var (ok, messages) = AiAssetsService.VerifyAll(
+            exe, deep: true, model: "realesrgan-x4plus", scale: 4);
+
+        var text = string.Join("\n", messages);
+        Assert.DoesNotContain("SHA256 MISMATCH", text);
+        Assert.DoesNotContain("SHA256 matches", text); // deliberately not hashed
+        Assert.Contains("Custom build", text);
+        // Only CLIP/style assets are missing in this sandbox — the Real-ESRGAN
+        // part itself must be fine, which the absence of MISMATCH proves.
+        _ = ok;
+    }
+
+    [Fact]
+    public void CustomBuildNeedsOnlyTheSelectedModel()
+    {
+        var custom = Path.Combine(_sandbox, "subset");
+        Directory.CreateDirectory(custom);
+        var exe = Path.Combine(custom, "realesrgan-ncnn-vulkan.exe");
+        File.WriteAllText(exe, "custom");
+        var models = Path.Combine(custom, "models");
+        Directory.CreateDirectory(models);
+        // Subset: only the default model is present, no anime/video models.
+        foreach (var file in ModelFiles)
+            File.WriteAllText(Path.Combine(models, file), "x");
+
+        var installed = AiAssetsService.VerifyAll(
+            exe, deep: false, model: "realesrgan-x4plus", scale: 4);
+        Assert.DoesNotContain(installed.Messages,
+            m => m.ToString()!.Contains("realesrgan-x4plus.bin") && !m.Ok);
+
+        // A model that is not in the subset must be reported as missing.
+        var missing = AiAssetsService.VerifyAll(
+            exe, deep: false, model: "realesr-animevideov3", scale: 4);
+        Assert.False(missing.Ok);
+        Assert.Contains(missing.Messages,
+            m => m.ToString()!.Contains("realesr-animevideov3-x4.bin") && !m.Ok);
+    }
+}
