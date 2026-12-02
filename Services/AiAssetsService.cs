@@ -466,16 +466,26 @@ public static class AiAssetsService
 
     /// <summary>
     /// Deep-checks the installed (pinned) binaries and drops the corrupt
-    /// ones so a following download rebuilds them (SEC-07).
+    /// ones so a following download rebuilds them (SEC-07). The style
+    /// analyzer belongs to the style-analysis scope only: with
+    /// <paramref name="includeStyleAnalysis"/> false its file is never even
+    /// inspected, so an AI-upscale-only download cannot delete it (SEC-08).
     /// </summary>
-    /// <returns>How many files were removed.</returns>
-    internal static int PreparePinnedInstall()
+    /// <param name="realRemoved">
+    /// Corrupt Real-ESRGAN files (exe + models) removed — the only count that
+    /// may force a runtime re-download.
+    /// </param>
+    /// <returns>How many files were removed in total.</returns>
+    internal static int PreparePinnedInstall(bool includeStyleAnalysis, out int realRemoved)
     {
-        var removed = 0;
-        removed += DropIfCorrupt(RealEsrganExe);
+        realRemoved = 0;
+        realRemoved += DropIfCorrupt(RealEsrganExe);
         foreach (var name in RequiredModelFiles)
-            removed += DropIfCorrupt(Path.Combine(RealEsrganDir, "models", name));
-        removed += DropIfCorrupt(StyleAnalyzerExe);
+            realRemoved += DropIfCorrupt(Path.Combine(RealEsrganDir, "models", name));
+
+        var removed = realRemoved;
+        if (includeStyleAnalysis)
+            removed += DropIfCorrupt(StyleAnalyzerExe);
         return removed;
     }
 

@@ -8,8 +8,9 @@ namespace WallLift.Tests;
 
 /// <summary>
 /// REL-17: free-space estimation must cover the output (format/scale) and the
-/// AI temp volume, on the right drives.
+/// AI temp volume, on the right drives. REL-18: HasFreeSpace saturates.
 /// </summary>
+[Collection(LocalizationCollection.Name)]
 public class FreeSpaceEstimationTests
 {
     [Theory]
@@ -70,5 +71,40 @@ public class FreeSpaceEstimationTests
         Assert.Contains("Path.GetTempPath()", code);
         Assert.Contains("EstimateAiTempBytes", code);
         Assert.Contains("EstimateOutputBytes", code);
+    }
+
+    [Fact]
+    public void HasFreeSpace_SaturatesInsteadOfWrappingNegative()
+    {
+        // REL-18: required + margin must never overflow into a negative
+        // requirement that would silently pass "available >= required".
+        LocalizationService.Load("en");
+        try
+        {
+            var ok = MainWindow.HasFreeSpace(
+                Path.GetTempPath(), long.MaxValue, out var detail);
+
+            Assert.False(ok, "an overflowing requirement must be rejected");
+            Assert.NotEmpty(detail);
+        }
+        finally
+        {
+            LocalizationService.Load("en");
+        }
+    }
+
+    [Fact]
+    public void HasFreeSpace_AcceptsModestRequirement()
+    {
+        // Sanity: a normal requirement on the system drive still passes.
+        LocalizationService.Load("en");
+        try
+        {
+            Assert.True(MainWindow.HasFreeSpace(Path.GetTempPath(), 1024, out _));
+        }
+        finally
+        {
+            LocalizationService.Load("en");
+        }
     }
 }
