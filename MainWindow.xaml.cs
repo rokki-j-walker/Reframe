@@ -902,7 +902,7 @@ public partial class MainWindow : Window
     /// a different drive than the source (e.g. %TEMP% on C:), so every
     /// location is verified separately.
     /// </summary>
-    private static bool HasFreeSpace(string directory, long requiredBytes, out string detail)
+    internal static bool HasFreeSpace(string directory, long requiredBytes, out string detail)
     {
         detail = "";
         try
@@ -913,7 +913,12 @@ public partial class MainWindow : Window
             var drive = new DriveInfo(root);
             const long safetyMargin = 50L * 1024 * 1024;
             var available = drive.AvailableFreeSpace;
-            var required = requiredBytes + safetyMargin;
+            // REL-18: saturating add. Estimate*Bytes returns long.MaxValue on
+            // overflow, and a wrapped negative requirement would pass the
+            // "available >= required" check by accident.
+            var required = requiredBytes >= long.MaxValue - safetyMargin
+                ? long.MaxValue
+                : requiredBytes + safetyMargin;
             detail = LocalizationService.T("settings.dialog.low_disk_stats",
                 ("path", root),
                 ("required", FormatMegabytes(required)),

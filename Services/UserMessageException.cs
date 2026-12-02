@@ -59,6 +59,10 @@ public static class ErrorLocalizer
     public static string Describe(Exception ex, string fallbackKey = "common.error_unexpected")
     {
         if (ex is UserMessageException user) return user.LocalizedMessage;
+        // LOC-05: the marker carries an already-localized reason (e.g. the
+        // ImageProcessor constructor rejects output==source); showing the
+        // generic fallback here would hide the real cause.
+        if (ex is LocalizedMessageException localized) return localized.Message;
         if (ex is HttpRequestException http)
         {
             var status = http.StatusCode is { } code ? ((int)code).ToString() : "?";
@@ -70,7 +74,14 @@ public static class ErrorLocalizer
 
     /// <summary>Technical detail for the log or the dialog details pane.</summary>
     public static string? TechnicalDetails(Exception ex)
-        => ex is UserMessageException user ? user.InnerException?.Message : ex.Message;
+        => ex switch
+        {
+            UserMessageException user => user.InnerException?.Message,
+            // The marker's own text is already localized; its inner exception
+            // (if any) is the raw detail worth showing.
+            LocalizedMessageException { InnerException: { } inner } => inner.Message,
+            _ => ex.Message,
+        };
 
     /// <summary>
     /// Like <see cref="Describe"/> but keeps the original message as a

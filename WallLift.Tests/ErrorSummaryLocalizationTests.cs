@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Net.Http;
+using WallLift.Models;
 using WallLift.Services;
 using Xunit;
 
@@ -124,6 +125,71 @@ public class ErrorSummaryLocalizationTests : IDisposable
         LocalizationService.Load("en");
         var marker = new LocalizedMessageException("WallLift text");
         Assert.Equal("WallLift text", ErrorLocalizer.Summary(marker));
+    }
+
+    [Fact]
+    public void Describe_ReturnsTheMarkedReason_NotGenericFallback()
+    {
+        // LOC-05: Start_Click wraps Describe() in settings.dialog.start_failed;
+        // a rejected output folder must show its concrete reason.
+        LocalizationService.Load("en");
+        var marker = new LocalizedMessageException("Output folder equals the source folder.");
+
+        var described = ErrorLocalizer.Describe(marker);
+
+        Assert.Equal("Output folder equals the source folder.", described);
+        Assert.NotEqual(LocalizationService.T("common.error_unexpected"), described);
+    }
+
+    [Fact]
+    public void Describe_ConstructorRejectionIsConcreteForStartFailure()
+    {
+        // LOC-05 end-to-end: the ImageProcessor constructor throws the marker
+        // for output==source; Describe must surface that exact localized text
+        // instead of the generic common.error_unexpected (Start_Click catch).
+        LocalizationService.Load("en");
+        var root = Path.Combine(Path.GetTempPath(), "walllift_loc05_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var source = Path.Combine(root, "source");
+            Directory.CreateDirectory(source);
+            var settings = new AppSettings
+            {
+                OutputBaseDir = root,
+                OutputFolderName = "source",   // result resolves to source
+            };
+
+            var ex = Assert.Throws<LocalizedMessageException>(
+                () => new ImageProcessor(source, settings));
+
+            Assert.Equal(LocalizationService.T("processor.error.output_equals_source"),
+                ErrorLocalizer.Describe(ex));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Describe_KeepsGenericFallbackForUnmarkedExceptions()
+    {
+        LocalizationService.Load("en");
+        Assert.Equal(LocalizationService.T("common.error_unexpected"),
+            ErrorLocalizer.Describe(new InvalidOperationException("boom")));
+        LocalizationService.Load("en");
+    }
+
+    [Fact]
+    public void TechnicalDetails_OfMarkerPrefersInnerRawMessage()
+    {
+        // The marker's own text is localized; the raw detail is its inner.
+        var inner = new IOException("C:\\raw\\disk error details");
+        var marker = new LocalizedMessageException("локализованная причина", inner);
+
+        Assert.Equal("C:\\raw\\disk error details", ErrorLocalizer.TechnicalDetails(marker));
+        // Without an inner exception the message itself is the best detail.
+        Assert.Equal("reason", ErrorLocalizer.TechnicalDetails(new LocalizedMessageException("reason")));
     }
 
     [Fact]
