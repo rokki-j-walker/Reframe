@@ -22,18 +22,18 @@ All notable changes to WallLift are documented here.
 - Windows fit any monitor: `WindowPlacement.FitToWorkArea` for AI Settings/Progress, scrollable dialog bodies (`VIS-16`), window-DPI work-area conversion and re-clamp on monitor change (`VIS-17`).
 - Background, cancellable deep Verify with progress and cancel (`PERF-06`).
 - Installer shutdown flow: `AppMutex`/`CloseApplications` in Inno Setup and app exit after the installer starts (`UPD-01`); CI pins Inno Setup 6.7.1 (`BLD-12`).
-- Automated P0 UI matrix `tests/ui-matrix.ps1`: first-launch/Main/Design/AI/Update/Progress across en/ru x Light/Dark with automatic work-area, control and accessible-name checks plus baseline screenshot comparison (`BLD-06`).
+- Automated P0 UI matrix `tests/ui-matrix.ps1`: first-launch/Main/Design/AI/Update/Progress across en/ru x Light/Dark with automatic work-area, control and accessible-name checks plus baseline screenshot comparison (`BLD-06`); extended to assert the requested monitor and DPI scale (`-ExpectedScale`, fail on the primary screen), warning dialogs in both languages and an error-list run (`TST-03`).
 - Authenticode chain revocation (`WTD_REVOKE_WHOLECHAIN`); unreachable CRL is an explicit warning, a revoked certificate is refused (`SEC-05`).
-- Repair flow: Download deep-checks and replaces corrupt size-valid CLIP/exe/model assets and reports how many were fixed (`SEC-06`, `SEC-07`).
+- Repair flow: Download deep-checks and replaces corrupt size-valid CLIP/exe/model assets and reports how many were fixed (`SEC-06`, `SEC-07`); the style analyzer is only inspected inside the style-analysis scope, so an upscale-only download never deletes it and a style-only repair no longer triggers the runtime re-download (`SEC-08`).
 - Documentation: user/developer guides, settings schema, AI/accessibility/backup docs.
 
 ### Changed
 - Settings are typed, bool-safe, merge-saved, atomic, with backup and schema version.
 - Full en/ru localization with live bindings; all user-facing messages localized.
-- Error summaries are localized (`ErrorLocalizer.Summary`); `LocalizedMessageException` marks WallLift's own texts, raw detail stays in tooltip/log/details (`LOC-02`…`LOC-04`).
+- Error summaries are localized (`ErrorLocalizer.Summary`); `LocalizedMessageException` marks WallLift's own texts, raw detail stays in tooltip/log/details (`LOC-02`…`LOC-04`). `Describe` shows the marker's concrete reason too, so a failed start reports the real cause instead of a generic message (`LOC-05`).
 - Custom AI builds are never compared against the pinned default hashes; only the selected model is required (`AI-03`).
 - Prerelease comparison follows SemVer §11 except for the numeric-tail rule: `beta10` > `beta2` (human-friendly counter order — deliberate, documented deviation, `UPD-02`/`UPD-03`).
-- Free-space preflight estimates the output (×scale² for AI) and probes the `%TEMP%` drive separately (`REL-17`).
+- Free-space preflight estimates the output (×scale² for AI) and probes the `%TEMP%` drive separately (`REL-17`); an overflowing requirement saturates instead of wrapping negative and passing the check (`REL-18`).
 - Progress lists scroll every 25th/5th insert instead of on every item (`PERF-08`); warnings use their own list and a neutral report name (`VIS-18`, `VIS-20`).
 - MD3 palette and unified window chrome; DPI manifest; visible title-bar buttons.
 - Main window min size 920×580; adaptive layout; fixed windows cannot be resized/maximized by Windows tools.
