@@ -251,16 +251,23 @@ public static class UpdateChecker
             if (a != b) return a > b;
         }
 
-        // Same core version: compare prerelease per SemVer §11 (UPD-02).
+        // Same core version: compare prerelease (UPD-02 core, UPD-03 policy).
         return ComparePreRelease(next.PreRelease, existing.PreRelease) > 0;
     }
 
     /// <summary>
-    /// SemVer §11 prerelease comparison: identifiers are dot-separated and
-    /// compared pairwise — numeric ones numerically, alphanumeric ones
-    /// lexically (ASCII) — with numeric identifiers sorting before
-    /// alphanumeric ones. An absent prerelease (a release) is greater than
-    /// any prerelease. Build metadata is already stripped by ParseVersion.
+    /// Prerelease comparison (UPD-02 core, UPD-03 policy): identifiers are
+    /// dot-separated and compared pairwise — numeric ones numerically,
+    /// alphanumeric ones lexically first with a trailing digit run compared
+    /// numerically — with numeric identifiers sorting before alphanumeric
+    /// ones. An absent prerelease (a release) is greater than any
+    /// prerelease. Build metadata is already stripped by ParseVersion.
+    ///
+    /// NOTE (UPD-03): the numeric-tail rule deviates from SemVer §11 on
+    /// purpose — SemVer compares a purely alphanumeric identifier strictly
+    /// lexically, which would make "beta10" &lt; "beta2". WallLift keeps
+    /// the human-friendly counter order ("beta10" &gt; "beta2"); this is a
+    /// documented deviation, not SemVer-conformant behaviour.
     /// </summary>
     internal static int ComparePreRelease(string candidate, string current)
     {
@@ -301,7 +308,8 @@ public static class UpdateChecker
 
         // Both alphanumeric. Compare the leading letters lexically first and
         // then any trailing digit run numerically, so "beta2" < "beta10"
-        // instead of the counter-intuitive ASCII order.
+        // instead of the counter-intuitive ASCII order. Deliberate deviation
+        // from SemVer §11 (UPD-03 policy B).
         var (leftText, leftDigits) = SplitIdentifier(left);
         var (rightText, rightDigits) = SplitIdentifier(right);
 

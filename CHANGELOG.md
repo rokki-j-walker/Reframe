@@ -32,7 +32,7 @@ All notable changes to WallLift are documented here.
 - Full en/ru localization with live bindings; all user-facing messages localized.
 - Error summaries are localized (`ErrorLocalizer.Summary`); `LocalizedMessageException` marks WallLift's own texts, raw detail stays in tooltip/log/details (`LOC-02`…`LOC-04`).
 - Custom AI builds are never compared against the pinned default hashes; only the selected model is required (`AI-03`).
-- SemVer §11 prerelease comparison (`beta2` < `beta10`, numeric < alphanumeric) (`UPD-02`).
+- Prerelease comparison follows SemVer §11 except for the numeric-tail rule: `beta10` > `beta2` (human-friendly counter order — deliberate, documented deviation, `UPD-02`/`UPD-03`).
 - Free-space preflight estimates the output (×scale² for AI) and probes the `%TEMP%` drive separately (`REL-17`).
 - Progress lists scroll every 25th/5th insert instead of on every item (`PERF-08`); warnings use their own list and a neutral report name (`VIS-18`, `VIS-20`).
 - MD3 palette and unified window chrome; DPI manifest; visible title-bar buttons.

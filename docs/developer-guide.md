@@ -51,7 +51,7 @@ dotnet test WallLift.Tests\WallLift.Tests.csproj
 
 ## Обновления
 
-`UpdateChecker` читает GitHub latest, сравнивает SemVer, скачивает потоком. `UpdateWindow` проверяет SHA256 (если указан в release notes) и Authenticode через WinVerifyTrust. Неподписанный установщик требует подтверждения.
+`UpdateChecker` читает GitHub latest, сравнивает версии (SemVer-подобно: core — численно, prerelease — dot-идентификаторы; **числовой хвост** `beta10` > `beta2` — осознанное отклонение от SemVer §11, см. UPD-03), скачивает потоком. `UpdateWindow` проверяет SHA256 (если указан в release notes) и Authenticode через WinVerifyTrust. Неподписанный установщик требует подтверждения.
 
 ## Тесты
 
