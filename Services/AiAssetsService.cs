@@ -526,8 +526,11 @@ public static class AiAssetsService
 
         // SEC-07: hash the installed pinned files and drop corrupt ones so
         // the shallow availability check below reports "missing".
-        repaired += PreparePinnedInstall();
-        if (repaired > 0 || !IsRealEsrganAvailable())
+        // SEC-08: scope matters — with style analysis off the style analyzer
+        // is not touched at all, and a style-only repair must not trigger the
+        // ~120 MB runtime re-download.
+        repaired += PreparePinnedInstall(includeStyleAnalysis, out var realRemoved);
+        if (realRemoved > 0 || !IsRealEsrganAvailable())
             await DownloadRealEsrganAsync(progress, token);
 
         if (includeStyleAnalysis)
