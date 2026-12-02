@@ -5,13 +5,17 @@
 .DESCRIPTION
   For every (language x theme) pair the app starts inside an APPDATA sandbox;
   every P0 window is opened, checked and screenshotted: first launch, Main,
-  Design, AI settings, Update, Progress (+ compact).
+  Design, AI settings, Update, warning dialogs, Progress (+ compact,
+  + error-list run).
 
   Automatic checks - the script FAILS when one is violated:
     * the window lies inside a monitor work area (VIS-13/16/17);
+    * the window is on the *requested* monitor, not just any (TST-03);
+    * the window DPI scale matches -ExpectedScale when given (TST-03);
     * every expected control exists, is visible and is not clipped;
     * every visible Button exposes an accessible name (REL-07);
-    * the first-launch language combo exposes an accessible name.
+    * the first-launch language combo exposes an accessible name;
+    * message dialogs open, show a non-empty body and close again.
 
   Dialogs are located by their probe control (UIA nests owned dialogs under
   their owner window, so a root-level window search is not enough).
@@ -30,6 +34,8 @@ param(
     [string]$OutRoot = (Join-Path $PSScriptRoot 'ui-matrix-output'),
     [string]$Baseline = (Join-Path $PSScriptRoot 'ui-matrix-baseline'),
     [int]$Screen = 2,
+    # TST-03: assert the window DPI scale (100/125/150). 0 = report only.
+    [int]$ExpectedScale = 0,
     [switch]$UpdateBaseline,
     [switch]$SkipProgress
 )
@@ -45,6 +51,7 @@ using System.Runtime.InteropServices;
 public static class WinShot {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, int flags);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
 }
@@ -54,6 +61,10 @@ $script:Failures = New-Object 'System.Collections.Generic.List[string]'
 $script:Captures = New-Object 'System.Collections.Generic.List[object]'
 $script:ProcessId = 0
 $script:RealAppData = $env:APPDATA
+# TST-03: require the secondary monitor whenever the test asks for screen 2
+# and a secondary monitor actually exists.
+$screens = [System.Windows.Forms.Screen]::AllScreens
+$script:CheckSecondary = ($Screen -ge 2) -and (@($screens | Where-Object { -not $_.Primary }).Count -gt 0)
 
 function Fail([string]$m) { [void]$script:Failures.Add($m); Write-Host "  FAIL  $m" -ForegroundColor Red }
 function Pass([string]$m) { Write-Host "  ok    $m" }
@@ -96,6 +107,28 @@ function Assert-InsideScreen([string]$tag, [IntPtr]$hWnd) {
     }
     if ($inside) { Pass "$tag inside screen ($($rect.Width)x$($rect.Height))" }
     else { Fail "$tag lies outside every work area: $rect" }
+
+    # TST-03: the window must be on the *requested* monitor, not just any.
+    if ($script:CheckSecondary) {
+        $sc = [System.Windows.Forms.Screen]::FromHandle($hWnd)
+        if ($null -ne $sc -and $sc.Primary) {
+            Fail "$tag`: on primary monitor '$($sc.DeviceName)', expected the secondary screen (WALLLIFT_TEST_SCREEN=$Screen)"
+        } elseif ($null -ne $sc) {
+            Pass "$tag on secondary monitor $($sc.DeviceName)"
+        }
+    }
+
+    # TST-03: report/enforce the DPI scale of the window.
+    $dpi = 0
+    try { $dpi = [WinShot]::GetDpiForWindow($hWnd) } catch { $dpi = 0 }
+    if ($dpi -gt 0) {
+        $scale = [int][Math]::Round(100.0 * $dpi / 96)
+        if ($ExpectedScale -gt 0 -and $scale -ne $ExpectedScale) {
+            Fail "$tag`: DPI is ${scale}%, expected ${ExpectedScale}%"
+        } else {
+            Pass "$tag DPI ${scale}%"
+        }
+    }
 }
 
 function New-IdCondition([string]$id) {
@@ -459,7 +492,76 @@ foreach ($case in $cases) {
     finally { Stop-App $p }
 }
 
-# --- 3. progress + compact -------------------------------------------------
+# --- 3. warning dialogs (TST-03: error/warning UI) ------------------------
+
+foreach ($lang in @('en', 'ru')) {
+    $dlgTag = "dialog-warning-$lang"
+    Write-Host "`n=== $dlgTag ==="
+
+    $data = Join-Path $env:TEMP ('wl_matrix_dlg_' + [Guid]::NewGuid().ToString('N'))
+    Write-SandboxSettings $data $lang 'Dark'
+
+    $p = $null
+    try {
+        $p = Start-App $Exe $data
+        Start-Sleep -Milliseconds 800
+        $main = Get-MainElement $p
+        $mh = [IntPtr]$p.MainWindowHandle
+
+        # A non-existent source folder makes Start_Click show a warning
+        # message dialog (settings.dialog.select_valid_folder).
+        $folder = Find-ById $main 'FolderBox'
+        if ($null -eq $folder) { Fail "${dlgTag}: FolderBox not found" }
+        else {
+            try {
+                $vp = $folder.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                $vp.SetValue('C:\__wl_matrix_missing_folder__')
+            } catch { Fail "${dlgTag}: cannot set FolderBox: $($_.Exception.Message)" }
+        }
+
+        $start = Find-ById $main 'StartButton'
+        if ($null -eq $start) { Fail "${dlgTag}: StartButton not found" }
+        else {
+            try { Invoke-Element $start } catch { Fail "${dlgTag}: start failed: $($_.Exception.Message)" }
+        }
+
+        $msg = Wait-ForDialog $main $mh 'MessageText' 6000
+        if ($null -eq $msg) {
+            Fail "${dlgTag}: message dialog did not open"
+        } else {
+            $h = [IntPtr]$msg.Current.NativeWindowHandle
+            Assert-InsideScreen $dlgTag $h
+            Assert-Controls $dlgTag $msg @('DialogTitle', 'MessageText', 'CloseButton')
+            Assert-ButtonNames $dlgTag $msg
+
+            $text = Find-ById $msg 'MessageText'
+            $body = if ($text) { $text.Current.Name } else { '' }
+            if ([string]::IsNullOrWhiteSpace($body)) {
+                Fail "${dlgTag}: message body is empty"
+            } else {
+                $shown = $body.Substring(0, [Math]::Min(70, $body.Length))
+                Pass "${dlgTag}: message = '$shown'"
+            }
+
+            Save-WindowShot $h (Join-Path $OutRoot "$dlgTag.png") | Out-Null
+
+            $close = Find-ById $msg 'CloseButton'
+            if ($null -eq $close) { Fail "${dlgTag}: CloseButton not found" }
+            else {
+                try { Invoke-Element $close } catch { }
+                for ($i = 0; $i -lt 30; $i++) {
+                    Start-Sleep -Milliseconds 200
+                    if (-not (Test-DialogOpen $main $mh 'MessageText')) { break }
+                }
+                if (Test-DialogOpen $main $mh 'MessageText') { Fail "${dlgTag}: dialog did not close" }
+                else { Pass "${dlgTag}: dialog closed" }
+            }
+        }
+    }
+    finally { Stop-App $p }
+}
+
+# --- 4. progress + compact -------------------------------------------------
 
 if (-not $SkipProgress) {
     Write-Host "`n=== progress ==="
@@ -531,6 +633,76 @@ if (-not $SkipProgress) {
                 Assert-ButtonNames 'progress-compact' $prog
                 Save-WindowShot $ph2 (Join-Path $OutRoot 'progress-compact.png') | Out-Null
             }
+        }
+    }
+    finally { Stop-App $p }
+
+    # TST-03: a broken file must land in the error list (error UI coverage).
+    Write-Host "`n=== progress-errors ==="
+    $data = Join-Path $env:TEMP ('wl_matrix_err_' + [Guid]::NewGuid().ToString('N'))
+    Write-SandboxSettings $data 'en' 'Light'
+
+    $src = Join-Path $env:TEMP ('wl_matrix_errsrc_' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $src | Out-Null
+    $bmp = New-Object System.Drawing.Bitmap 32, 32
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.Clear([System.Drawing.Color]::SeaGreen)
+    $bmp.Save((Join-Path $src 'good.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose()
+    $bmp.Dispose()
+    # Supported extension, undecodable payload -> per-file error, not a crash.
+    [System.IO.File]::WriteAllBytes((Join-Path $src 'bad.png'), [byte[]](1..12))
+
+    $p = $null
+    try {
+        $p = Start-App $Exe $data
+        Start-Sleep -Milliseconds 800
+        $main = Get-MainElement $p
+        $mh = [IntPtr]$p.MainWindowHandle
+
+        $folder = Find-ById $main 'FolderBox'
+        try {
+            $vp = $folder.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+            $vp.SetValue($src)
+        } catch { Fail "progress-errors: cannot set FolderBox: $($_.Exception.Message)" }
+
+        $start = Find-ById $main 'StartButton'
+        try { Invoke-Element $start } catch { Fail "progress-errors: start failed: $($_.Exception.Message)" }
+
+        $prog = Wait-ForDialog $main $mh 'StateText' 8000
+        if ($null -eq $prog) {
+            Fail 'progress-errors: window did not open'
+        } else {
+            # Wait for the run to finish (CloseButton replaces Cancel).
+            $finished = $false
+            for ($i = 0; $i -lt 150; $i++) {
+                Start-Sleep -Milliseconds 200
+                if (Find-ById $prog 'CloseButton') { $finished = $true; break }
+            }
+            if (-not $finished) { Fail 'progress-errors: run did not finish within 30 s' }
+            else { Pass 'progress-errors: run finished' }
+
+            $errors = Find-ById $prog 'ErrorsBox'
+            if ($null -eq $errors) {
+                Fail 'progress-errors: ErrorsBox not found'
+            } else {
+                $count = 0
+                try {
+                    $items = $errors.FindAll(
+                        [System.Windows.Automation.TreeScope]::Descendants,
+                        (New-Object System.Windows.Automation.PropertyCondition(
+                            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                            [System.Windows.Automation.ControlType]::ListItem)))
+                    $count = $items.Count
+                } catch { $count = -1 }
+                if ($count -ge 1) { Pass "progress-errors: $count error item(s) listed" }
+                else { Fail "progress-errors: ErrorsBox is empty (count=$count) after a broken file" }
+            }
+
+            $ph = [IntPtr]$prog.Current.NativeWindowHandle
+            Assert-InsideScreen 'progress-errors' $ph
+            Assert-ButtonNames 'progress-errors' $prog
+            Save-WindowShot $ph (Join-Path $OutRoot 'progress-errors.png') | Out-Null
         }
     }
     finally { Stop-App $p }
