@@ -631,9 +631,46 @@ public partial class MainWindow : Window
 
     private async void Start_Click(object sender, RoutedEventArgs e)
     {
+        // FUN-24: claim the busy flag before the first await — a double
+        // click or a second Ctrl+Enter used to reach the preflight of a
+        // second run while the first was still awaiting, producing two
+        // ProgressWindows writing into the same folder.
         if (_busy) return;
+        _busy = true;
+        if (StartButton is not null) StartButton.IsEnabled = false;
 
-        if (!TryCollectSettings(showErrors: true, out var settings)) return;
+        bool started;
+        try
+        {
+            started = await StartProcessingAsync();
+        }
+        catch (Exception ex)
+        {
+            // Safety net: StartProcessingAsync reports its own failures, but
+            // an unexpected one must not leave the button disabled forever.
+            started = false;
+            LogService.Error("Unexpected start failure", ex);
+            AppDialog.Show(this, LocalizationService.T("settings.dialog.start_failed",
+                    ("error", ErrorLocalizer.Describe(ex))),
+                LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Error,
+                ErrorLocalizer.TechnicalDetails(ex));
+        }
+
+        if (!started)
+        {
+            _busy = false;
+            if (StartButton is not null) StartButton.IsEnabled = true;
+        }
+    }
+
+    /// <summary>
+    /// Start preflight and window hand-off. Returns true once the progress
+    /// window owns the run; every validation failure returns false so the
+    /// caller can release the busy flag (FUN-24).
+    /// </summary>
+    private async Task<bool> StartProcessingAsync()
+    {
+        if (!TryCollectSettings(showErrors: true, out var settings)) return false;
 
         var isFiles = FilesModeRadio.IsChecked == true;
         var selectedFiles = isFiles ? _selectedFiles.ToList() : new List<string>();
@@ -646,7 +683,7 @@ public partial class MainWindow : Window
             {
                 AppDialog.Show(this, LocalizationService.T("settings.dialog.select_files"),
                     LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
+                return false;
             }
         }
         else
@@ -655,7 +692,7 @@ public partial class MainWindow : Window
             {
                 AppDialog.Show(this, LocalizationService.T("settings.dialog.select_valid_folder"),
                     LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
+                return false;
             }
 
             var hasImages = await Task.Run(() =>
@@ -665,7 +702,7 @@ public partial class MainWindow : Window
             {
                 AppDialog.Show(this, LocalizationService.T("settings.dialog.select_valid_folder"),
                     LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
+                return false;
             }
         }
 
@@ -674,7 +711,7 @@ public partial class MainWindow : Window
         {
             AppDialog.Show(this, LocalizationService.T("settings.dialog.invalid_output"),
                 LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return false;
         }
 
         var folderNames = isFiles
@@ -693,7 +730,7 @@ public partial class MainWindow : Window
                 Title = LocalizationService.T("settings.dialog.choose_output_folder"),
                 Multiselect = false,
             };
-            if (dialog.ShowDialog(this) != true) return;
+            if (dialog.ShowDialog(this) != true) return false;
             baseDir = dialog.FolderName;
         }
 
@@ -708,7 +745,7 @@ public partial class MainWindow : Window
             {
                 AppDialog.Show(this, LocalizationService.T("settings.dialog.output_equals_source"),
                     LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
+                return false;
             }
         }
 
@@ -722,7 +759,7 @@ public partial class MainWindow : Window
                     LocalizationService.T("settings.dialog.overwrite_message", ("path", resultDir)),
                     LocalizationService.T("settings.dialog.overwrite_title"),
                     MessageBoxButton.YesNo, MessageBoxImage.Warning);
-                if (answer != MessageBoxResult.Yes) return;
+                if (answer != MessageBoxResult.Yes) return false;
             }
         }
 
@@ -741,7 +778,7 @@ public partial class MainWindow : Window
                     ("path", resultDir), ("error", ErrorLocalizer.Describe(ex))),
                 LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Error,
                 ErrorLocalizer.TechnicalDetails(ex));
-            return;
+            return false;
         }
 
         try
@@ -777,7 +814,7 @@ public partial class MainWindow : Window
                     LocalizationService.T("common.error"),
                     MessageBoxButton.OK, MessageBoxImage.Warning,
                     LocalizationService.T("settings.dialog.low_disk_details", ("info", outputDetail)));
-                return;
+                return false;
             }
 
             if (settings.UseAi)
@@ -791,7 +828,7 @@ public partial class MainWindow : Window
                         LocalizationService.T("common.error"),
                         MessageBoxButton.OK, MessageBoxImage.Warning,
                         LocalizationService.T("settings.dialog.low_disk_details", ("info", tempDetail)));
-                    return;
+                    return false;
                 }
             }
         }
@@ -835,22 +872,34 @@ public partial class MainWindow : Window
                         }
                     }
                 }
-                return;
+                return false;
             }
         }
 
-        if (settings.SaveSettings)
+        // REG-07: a failing settings write must show the localized
+        // save-warning (like SaveSettingsToDisk) and abort the start cleanly
+        // instead of reaching DispatcherUnhandledException.
+        try
         {
-            _settings.OutputBaseDir = settings.OutputBaseDir;
-            SettingsStorage.SaveSettings(settings, saveProcessing: true);
+            if (settings.SaveSettings)
+            {
+                _settings.OutputBaseDir = settings.OutputBaseDir;
+                SettingsStorage.SaveSettings(settings, saveProcessing: true);
+            }
+            else
+            {
+                SettingsStorage.SaveSettings(settings, saveProcessing: false);
+            }
         }
-        else
+        catch (Exception ex)
         {
-            SettingsStorage.SaveSettings(settings, saveProcessing: false);
+            LogService.Error("Failed to save settings before start", ex);
+            AppDialog.Show(this, LocalizationService.T("settings.dialog.save_warning_message",
+                    ("error", ErrorLocalizer.Describe(ex))),
+                LocalizationService.T("settings.dialog.save_warning"), MessageBoxButton.OK, MessageBoxImage.Error,
+                ErrorLocalizer.TechnicalDetails(ex));
+            return false;
         }
-
-        _busy = true;
-        StartButton.IsEnabled = false;
 
         try
         {
@@ -861,11 +910,10 @@ public partial class MainWindow : Window
             // failing Show() can never leave the app invisible.
             progress.Show();
             Hide();
+            return true;
         }
         catch (Exception ex)
         {
-            _busy = false;
-            StartButton.IsEnabled = true;
             _progressWindow = null;
             LogService.Error("Failed to start processing", ex);
             // REL-14: make sure the main window is visible again even when the
@@ -879,6 +927,7 @@ public partial class MainWindow : Window
                     ("error", ErrorLocalizer.Describe(ex))),
                 LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Error,
                 ErrorLocalizer.TechnicalDetails(ex));
+            return false;
         }
     }
 
