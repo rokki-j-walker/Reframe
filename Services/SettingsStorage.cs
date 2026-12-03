@@ -162,6 +162,15 @@ public static class SettingsStorage
         // Validated defaults for values that can come from older/hand-edited files.
         if (s.MinWidth <= 0) s.MinWidth = 2560;
         if (s.MinHeight <= 0) s.MinHeight = 1080;
+        // FUN-23: an absurd hand-edited target (min_width: 50000) would scale
+        // every small image far beyond the pixel budget.
+        if ((long)s.MinWidth * s.MinHeight > ImageProcessor.MaxPixels)
+        {
+            LogService.Warning(
+                $"min_width×min_height ({s.MinWidth}×{s.MinHeight}) exceeds the pixel budget; resetting to 2560×1080");
+            s.MinWidth = 2560;
+            s.MinHeight = 1080;
+        }
         if (s.JpegQuality < 1 || s.JpegQuality > 100) s.JpegQuality = 100;
         if (s.MaxWorkers < 1) s.MaxWorkers = 1;
         if (s.MaxWorkers > 64) s.MaxWorkers = 64;

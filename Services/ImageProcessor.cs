@@ -476,6 +476,14 @@ public sealed class ImageProcessor
         var originalWidth = decoded.Width;
         var originalHeight = decoded.Height;
         var (newWidth, newHeight) = CalculateNewSize(originalWidth, originalHeight);
+
+        // FUN-23: reject an over-budget target (e.g. 300×30000 scaled to
+        // 2560×256000) before Resize/TIFF/BMP buffers try to allocate
+        // gigabytes. The file fails with a localized reason, not an OOM.
+        if ((long)newWidth * newHeight > MaxPixels)
+            throw new LocalizedMessageException(LocalizationService.T("processor.error.too_large",
+                ("width", newWidth), ("height", newHeight)));
+
         var resizeNeeded = newWidth != originalWidth || newHeight != originalHeight;
         var upscaleNeeded = newWidth > originalWidth || newHeight > originalHeight;
 
@@ -675,10 +683,25 @@ public sealed class ImageProcessor
 
     internal static (int Width, int Height) CalculateNewSize(int width, int height, int minWidth, int minHeight)
     {
+        if (width <= 0 || height <= 0) return (Math.Max(1, width), Math.Max(1, height));
+
         // Minimum mode: never downscale; enlarge only as much as needed to
         // reach the requested minimum size.
         var scale = Math.Max(1.0, Math.Max(minWidth / (double)width, minHeight / (double)height));
-        return ((int)Math.Ceiling(width * scale), (int)Math.Ceiling(height * scale));
+
+        // FUN-23: a hand-edited min_width or a "long" image (300×30000) can
+        // scale to hundreds of megapixels; (int)Math.Ceiling of an extreme
+        // value even wraps to a negative size. Clamp to a sane range here and
+        // let the caller reject the over-budget target with
+        // processor.error.too_large *before* Resize allocates anything.
+        return (ClampDimension(width * scale), ClampDimension(height * scale));
+    }
+
+    private static int ClampDimension(double value)
+    {
+        if (double.IsNaN(value) || value < 1) return 1;
+        if (value >= int.MaxValue) return int.MaxValue;
+        return (int)Math.Ceiling(value);
     }
 
     private string GetOutputFormat(string sourceFile)
@@ -820,7 +843,13 @@ public sealed class ImageProcessor
         var width = source.Width;
         var height = source.Height;
         var stride = source.RowBytes;
-        var pixels = new byte[stride * height];
+        // FUN-23: keep the pixel buffer inside int range (a budgeted image
+        // is ≤ 800 MB, but guard the arithmetic itself).
+        var byteCount = (long)stride * height;
+        if (byteCount > int.MaxValue)
+            throw new LocalizedMessageException(LocalizationService.T("processor.error.too_large",
+                ("width", width), ("height", height)));
+        var pixels = new byte[(int)byteCount];
         Marshal.Copy(source.GetPixels(), pixels, 0, pixels.Length);
 
         var bitmapSource = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null,
@@ -850,7 +879,12 @@ public sealed class ImageProcessor
         var width = source.Width;
         var height = source.Height;
         var stride = source.RowBytes;
-        var pixels = new byte[stride * height];
+        // FUN-23: keep the pixel buffer inside int range.
+        var byteCount = (long)stride * height;
+        if (byteCount > int.MaxValue)
+            throw new LocalizedMessageException(LocalizationService.T("processor.error.too_large",
+                ("width", width), ("height", height)));
+        var pixels = new byte[(int)byteCount];
         Marshal.Copy(source.GetPixels(), pixels, 0, pixels.Length);
 
         var bitmapSource = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null,
@@ -897,6 +931,12 @@ public sealed class ImageProcessor
                 else
                     candidate.Dispose();
             }
+        }
+        catch (LocalizedMessageException)
+        {
+            // REL-19: the MaxPixels guard must fail closed — rethrow instead
+            // of falling through to a full decode of an over-budget image.
+            throw;
         }
         catch (Exception ex)
         {
@@ -996,8 +1036,11 @@ public sealed class ImageProcessor
         var executable = Settings.AiExePath;
         if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
         {
-            throw new FileNotFoundException(LocalizationService.T("processor.realesrgan_missing",
-                ("path", executable)));
+            // LOC-06: the path goes into FileName so Summary renders
+            // "…not found: <path>" instead of nesting the localized text.
+            throw new FileNotFoundException(
+                LocalizationService.T("processor.realesrgan_missing", ("path", executable)),
+                executable);
         }
 
         var tempDir = Path.Combine(Path.GetTempPath(), "walllift_ai_" + Guid.NewGuid().ToString("N"));
@@ -1069,12 +1112,18 @@ public sealed class ImageProcessor
 
             if (!File.Exists(outputFromAi) || new FileInfo(outputFromAi).Length == 0)
             {
-                throw new LocalizedMessageException(LocalizationService.T("processor.realesrgan_failed",
-                    ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr)));
+                // LOC-06: the multi-KB cmd/stdout/stderr dump is the *detail*
+                // (tooltip/report/log); the summary stays one short line.
+                throw new LocalizedMessageException(
+                    LocalizationService.T("processor.realesrgan_failed_short"),
+                    new InvalidOperationException(LocalizationService.T("processor.realesrgan_failed",
+                        ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr))));
             }
 
-            throw new LocalizedMessageException(LocalizationService.T("processor.realesrgan_no_output",
-                ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr)));
+            throw new LocalizedMessageException(
+                LocalizationService.T("processor.realesrgan_no_output_short"),
+                new InvalidOperationException(LocalizationService.T("processor.realesrgan_no_output",
+                    ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr))));
         }
         finally
         {

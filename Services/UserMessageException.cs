@@ -77,8 +77,8 @@ public static class ErrorLocalizer
         => ex switch
         {
             UserMessageException user => user.InnerException?.Message,
-            // The marker's own text is already localized; its inner exception
-            // (if any) is the raw detail worth showing.
+            // The marker's own text is already localized; prefer its raw
+            // detail payload (LOC-06), then its inner exception.
             LocalizedMessageException { InnerException: { } inner } => inner.Message,
             _ => ex.Message,
         };
@@ -106,11 +106,15 @@ public static class ErrorLocalizer
                 return LocalizationService.T("common.network_error", ("status", status));
             }
             case FileNotFoundException fnf:
-                return LocalizationService.T("common.error_file_not_found",
-                    ("path", string.IsNullOrWhiteSpace(fnf.FileName) ? fnf.Message : fnf.FileName));
-            case DirectoryNotFoundException dnfe:
-                return LocalizationService.T("common.error_file_not_found",
-                    ("path", dnfe.Message));
+                // LOC-06/LOC-08: an already-localized message must never be
+                // injected into {path} of another key, and a raw framework
+                // message must never become the summary.
+                return !string.IsNullOrWhiteSpace(fnf.FileName)
+                    ? LocalizationService.T("common.error_file_not_found", ("path", fnf.FileName))
+                    : LocalizationService.T("common.error_path_not_found");
+            case DirectoryNotFoundException:
+                // LOC-08: dnfe.Message is raw framework English.
+                return LocalizationService.T("common.error_path_not_found");
             case UnauthorizedAccessException:
                 return LocalizationService.T("common.error_access_denied");
             case OutOfMemoryException:
