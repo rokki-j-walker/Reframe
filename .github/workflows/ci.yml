@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    # BLD-14: the repository branch is `master` — a `main` trigger would
+    # never fire on a push.
+    branches: [ master ]
   pull_request:
   workflow_dispatch:
 
@@ -18,7 +20,10 @@ jobs:
           dotnet-version: "8.0.x"
 
       - name: Restore
-        run: dotnet restore WallLift.csproj
+        # BLD-13: restore must know the publish RID — a plain restore leaves
+        // the assets file without net8.0-windows/win-x64 and the later
+        # `publish --no-restore` fails with NETSDK1047.
+        run: dotnet restore WallLift.csproj -p:PublishProfile=win-x64
 
       - name: Build
         run: dotnet build WallLift.csproj -c Release --no-restore
