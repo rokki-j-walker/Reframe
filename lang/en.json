@@ -278,6 +278,7 @@
     "processor.error.ai_resize": "Failed to resize the AI output image.",
     "processor.error.ai_input": "Failed to prepare the AI input image.",
     "processor.error.ai_start": "Failed to start Real-ESRGAN.",
+    "processor.error.ai_timeout": "Real-ESRGAN did not finish within {minutes} minutes and was stopped; standard resize is used instead.",
     "settings.ai.model_tooltip": "Real-ESRGAN model. x4plus is universal; anime is tuned for illustrations; animevideov3 is faster for video-style images.",
     "settings.ai.scale_tooltip": "Upscale factor (×) used by Real-ESRGAN before the final resize to the target size.",
     "settings.ai.auto_style_tooltip": "Runs a local CLIP-based helper to choose the model automatically. Requires the CLIP model and style analyzer.",

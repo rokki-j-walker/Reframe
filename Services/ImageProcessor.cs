@@ -23,6 +23,9 @@ public sealed class ImageProcessor
     private const int MaxStatsEntries = 2000;
     internal const long MaxPixels = 200_000_000;
 
+    /// <summary>AI-04: minutes a single Real-ESRGAN run may take.</summary>
+    internal const int AiTimeoutMinutes = 5;
+
     /// <summary>
     /// True when the AI output (input × scale²) fits into the pixel budget.
     /// Guards against the 200 MP × 4 = 3.2 GP blow-up (REL-11).
@@ -488,15 +491,11 @@ public sealed class ImageProcessor
         {
             var outPath = ReserveOutputPath(file, Path.GetExtension(file));
             if (uiEnabled) CurrentProgressChanged?.Invoke(70, LocalizationService.T("processor.copying_unchanged"));
-            try
-            {
-                await CopyFileAtomicAsync(file, outPath);
-            }
-            catch
-            {
-                TryDelete(outPath);
-                throw;
-            }
+            // FUN-22: never delete the destination on failure — with
+            // OverwriteFiles it still holds the previous run's file (and may
+            // even be the source, FUN-25). The writer cleans up its own
+            // ".tmp-*" file, so nothing partial is left behind.
+            await CopyFileAtomicAsync(file, outPath);
             if (uiEnabled) CurrentProgressChanged?.Invoke(100, LocalizationService.T("processor.copied_unchanged"));
             return new ProcessResult { Status = "copied", OutputPath = outPath };
         }
@@ -611,15 +610,10 @@ public sealed class ImageProcessor
                             var outPath = ReserveOutputPath(file, extension);
                             if (uiEnabled) CurrentProgressChanged?.Invoke(90, LocalizationService.T("processor.saving_image",
                                 ("format", format.ToUpperInvariant())));
-                            try
-                            {
-                                await SaveBitmapAsync(resized, outPath, format);
-                            }
-                            catch
-                            {
-                                TryDelete(outPath);
-                                throw;
-                            }
+                            // FUN-22: on failure keep whatever is at outPath
+                            // (a previous run's file under OverwriteFiles);
+                            // SaveBitmapAsync removes only its own temp file.
+                            await SaveBitmapAsync(resized, outPath, format);
                             if (uiEnabled) CurrentProgressChanged?.Invoke(100, LocalizationService.T("processor.done"));
                             return new ProcessResult { Status = "processed", OutputPath = outPath };
                         }
@@ -664,15 +658,9 @@ public sealed class ImageProcessor
             var outputPath = ReserveOutputPath(file, outputExtension);
             if (uiEnabled) CurrentProgressChanged?.Invoke(85, LocalizationService.T("processor.saving_image",
                 ("format", outputFormat.ToUpperInvariant())));
-            try
-            {
-                await SaveBitmapAsync(finalBitmap, outputPath, outputFormat);
-            }
-            catch
-            {
-                TryDelete(outputPath);
-                throw;
-            }
+            // FUN-22: a failed save must not delete an existing destination
+            // file; only the writer's temp file is removed.
+            await SaveBitmapAsync(finalBitmap, outputPath, outputFormat);
             if (uiEnabled) CurrentProgressChanged?.Invoke(100, LocalizationService.T("processor.done"));
             return new ProcessResult { Status = "processed", OutputPath = outputPath };
         }
@@ -1189,7 +1177,7 @@ public sealed class ImageProcessor
         var stderrTask = process.StandardError.ReadToEndAsync(Token);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        timeout.CancelAfter(TimeSpan.FromMinutes(AiTimeoutMinutes));
         try
         {
             await process.WaitForExitAsync(timeout.Token);
@@ -1197,7 +1185,19 @@ public sealed class ImageProcessor
         catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); } catch { }
-            throw;
+
+            // REL-24: observe the reader tasks of the killed process so the
+            // abandoned ReadToEndAsync cannot raise an unobserved exception.
+            try { await Task.WhenAll(stdoutTask, stderrTask); } catch { }
+
+            // AI-04: a real user cancel must stay a cancel (the file is
+            // dropped on purpose), while the 5-minute timeout is an error —
+            // it falls back to a standard resize instead of losing the file.
+            if (Token.IsCancellationRequested)
+                throw new OperationCanceledException(Token);
+
+            throw new LocalizedMessageException(LocalizationService.T(
+                "processor.error.ai_timeout", ("minutes", AiTimeoutMinutes)));
         }
 
         var stdout = await stdoutTask;

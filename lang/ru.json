@@ -278,6 +278,7 @@
     "processor.error.ai_resize": "Не удалось изменить размер результата ИИ.",
     "processor.error.ai_input": "Не удалось подготовить изображение для ИИ.",
     "processor.error.ai_start": "Не удалось запустить Real-ESRGAN.",
+    "processor.error.ai_timeout": "Real-ESRGAN не завершил работу за {minutes} мин и был остановлен; использовано обычное изменение размера.",
     "settings.ai.model_tooltip": "Модель Real-ESRGAN. x4plus — универсальная, anime — для иллюстраций, animevideov3 — быстрее для видео-стиля.",
     "settings.ai.scale_tooltip": "Коэффициент увеличения (×) Real-ESRGAN перед финальным приведением к целевому размеру.",
     "settings.ai.auto_style_tooltip": "Локальный CLIP-анализатор автоматически выбирает модель. Нужны модель CLIP и анализатор стиля.",

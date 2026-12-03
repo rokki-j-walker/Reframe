@@ -16,6 +16,9 @@ namespace WallLift.Services;
 /// </summary>
 public sealed class StyleAnalyzer
 {
+    /// <summary>AI-04: minutes a single helper run may take.</summary>
+    internal const int StyleTimeoutMinutes = 3;
+
     private readonly ConcurrentDictionary<string, string> _cache = new(StringComparer.OrdinalIgnoreCase);
     private int _helperFailed;
 
@@ -71,7 +74,7 @@ public sealed class StyleAnalyzer
             psi.ArgumentList.Add("--headless");
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeoutCts.CancelAfter(TimeSpan.FromMinutes(3));
+            timeoutCts.CancelAfter(TimeSpan.FromMinutes(StyleTimeoutMinutes));
 
             using var process = Process.Start(psi)
                 ?? throw new InvalidOperationException("Failed to start the style analyzer helper.");
@@ -85,7 +88,20 @@ public sealed class StyleAnalyzer
             catch (OperationCanceledException)
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
-                throw;
+
+                // REL-24: observe the reader tasks of the killed process.
+                try { await Task.WhenAll(stdoutTask, stderrTask); } catch { }
+
+                // AI-04: a real cancel stays a cancel; the 3-minute timeout
+                // means the helper hung. Treat it as a helper failure (so the
+                // next files do not each wait 3 minutes) and let the caller
+                // fall back to the filename heuristic for this file.
+                if (token.IsCancellationRequested)
+                    throw new OperationCanceledException(token);
+
+                Interlocked.Exchange(ref _helperFailed, 1);
+                throw new TimeoutException(
+                    $"Style analyzer helper timed out after {StyleTimeoutMinutes} minutes.");
             }
 
             var stdout = await stdoutTask;
