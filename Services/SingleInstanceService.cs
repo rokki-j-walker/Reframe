@@ -51,10 +51,17 @@ public static class SingleInstanceService
                 readCts.CancelAfter(ReadTimeout);
 
                 using var reader = new System.IO.StreamReader(server);
-                var text = await reader.ReadLineAsync(readCts.Token);
+                // REL-20: read the *whole* message until EOF — the client
+                // joins its arguments with '\n', so a single ReadLineAsync
+                // used to deliver only args[0] (drag&drop of several files
+                // silently dropped all but the first).
+                var text = await reader.ReadToEndAsync(readCts.Token);
                 var args = string.IsNullOrWhiteSpace(text)
                     ? Array.Empty<string>()
-                    : text.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToArray();
+                    : text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                        .Select(line => line.TrimEnd('\r'))
+                        .Where(line => line.Length > 0)
+                        .ToArray();
                 onActivate(args);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)

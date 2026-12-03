@@ -211,6 +211,10 @@ public static class SettingsStorage
             root["window_top"] = double.IsFinite(s.WindowTop) ? s.WindowTop : null;
             root["window_width"] = s.WindowWidth;
             root["window_height"] = s.WindowHeight;
+            // REG-04: the opt-out itself is a program preference and must be
+            // persisted even when processing keys are skipped — otherwise
+            // "Save last settings" = false never survives a restart.
+            root["save_settings"] = s.SaveSettings;
 
             if (saveProcessing)
             {
@@ -224,7 +228,6 @@ public static class SettingsStorage
                 root["keep_original_if_no_resize"] = s.KeepOriginalIfNoResize;
                 root["overwrite_files"] = s.OverwriteFiles;
                 root["advanced_monitoring"] = s.AdvancedMonitoring;
-                root["save_settings"] = s.SaveSettings;
                 root["ai_model"] = s.AiModel;
                 root["auto_style_analysis"] = s.AutoStyleAnalysis;
                 root["ai_scale"] = s.AiScale;
@@ -252,28 +255,112 @@ public static class SettingsStorage
         }
     }
 
+    /// <summary>
+    /// True when the main settings file was absent or parsed successfully
+    /// during the last <see cref="LoadObject"/>. When it is false the disk
+    /// content was corrupt/empty and the values came from the backup (or are
+    /// defaults) — the next write must not turn that corrupt content into
+    /// <c>.bak</c> (REG-05). Read/written under <see cref="Sync"/> only.
+    /// </summary>
+    private static bool _mainFileHealthy = true;
+
     public static JsonObject LoadObject()
     {
         lock (Sync)
         {
-            try
+            _mainFileHealthy = true;
+            string? json = null;
+            var readFailed = false;
+
+            if (File.Exists(SettingsFile))
             {
-                if (!File.Exists(SettingsFile)) return new JsonObject();
-                var json = File.ReadAllText(SettingsFile);
-                if (string.IsNullOrWhiteSpace(json)) return new JsonObject();
-                return JsonNode.Parse(json) as JsonObject ?? new JsonObject();
-            }
-            catch (Exception ex)
-            {
-                LogService.Error("Failed to read settings.json", ex);
-                try
+                // REG-05: distinguish a transient IO failure (file briefly
+                // locked by an AV) from actual corruption: retry first, and
+                // never stamp a locked file as ".corrupt-*".
+                for (var attempt = 0; attempt < 3 && json is null; attempt++)
                 {
-                    var corrupt = SettingsFile + ".corrupt-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-                    File.Copy(SettingsFile, corrupt, true);
+                    try
+                    {
+                        json = File.ReadAllText(SettingsFile);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        readFailed = true;
+                        if (attempt == 2)
+                            LogService.Error("Failed to read settings.json after retries", ex);
+                        else
+                            System.Threading.Thread.Sleep(50);
+                    }
+                    catch (Exception ex)
+                    {
+                        readFailed = true;
+                        LogService.Error("Failed to read settings.json", ex);
+                        break;
+                    }
                 }
-                catch { }
+            }
+
+            if (json is not null)
+            {
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    // An empty file holds nothing worth keeping; the backup
+                    // (if any) still has the last good settings.
+                    _mainFileHealthy = false;
+                }
+                else
+                {
+                    try
+                    {
+                        if (JsonNode.Parse(json) is JsonObject parsed)
+                            return parsed;
+                        throw new JsonException("settings.json root is not a JSON object");
+                    }
+                    catch (JsonException ex)
+                    {
+                        _mainFileHealthy = false;
+                        LogService.Error("settings.json is corrupt", ex);
+                        try
+                        {
+                            var corrupt = SettingsFile + ".corrupt-" +
+                                DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+                            File.Copy(SettingsFile, corrupt, true);
+                        }
+                        catch { }
+                    }
+                }
+            }
+
+            if (readFailed)
+            {
+                // Unreadable but not known to be corrupt: keep .bak untouched
+                // on the next write, and do not invent settings from it.
+                _mainFileHealthy = false;
                 return new JsonObject();
             }
+
+            // REG-05: recover from the backup instead of silently starting
+            // over — docs/backup-restore.md promises this recovery.
+            if (File.Exists(BackupFile))
+            {
+                try
+                {
+                    var backupJson = File.ReadAllText(BackupFile);
+                    if (!string.IsNullOrWhiteSpace(backupJson) &&
+                        JsonNode.Parse(backupJson) is JsonObject backupRoot)
+                    {
+                        LogService.Warning(
+                            "settings.json was unreadable; settings recovered from the backup");
+                        return backupRoot;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogService.Error("Failed to read the settings backup", ex);
+                }
+            }
+
+            return new JsonObject();
         }
     }
 
@@ -287,14 +374,25 @@ public static class SettingsStorage
             File.WriteAllText(tmp, json);
             if (File.Exists(SettingsFile))
             {
-                try
+                if (!_mainFileHealthy)
                 {
-                    File.Replace(tmp, SettingsFile, BackupFile, true);
-                }
-                catch
-                {
+                    // REG-05: the on-disk main file is corrupt (or was
+                    // unreadable) — .bak holds the last good settings, so
+                    // replace the main file without touching the backup.
                     File.Copy(tmp, SettingsFile, true);
                     File.Delete(tmp);
+                }
+                else
+                {
+                    try
+                    {
+                        File.Replace(tmp, SettingsFile, BackupFile, true);
+                    }
+                    catch
+                    {
+                        File.Copy(tmp, SettingsFile, true);
+                        File.Delete(tmp);
+                    }
                 }
             }
             else

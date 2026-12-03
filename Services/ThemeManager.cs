@@ -11,6 +11,13 @@ public static class ThemeManager
     public static string CurrentMode { get; private set; } = "System";
     public static string ActualMode { get; private set; } = "Light";
 
+    /// <summary>
+    /// Keys written into Application.Resources by <see cref="ApplyHighContrast"/>.
+    /// They sit above the merged palettes, so they must be removed again when
+    /// high contrast is off (VIS-21). Only touched on the UI thread.
+    /// </summary>
+    private static readonly HashSet<string> AppliedHighContrastKeys = new(StringComparer.Ordinal);
+
     public static string ResolveActual(string mode)
     {
         if (string.Equals(mode, "Dark", StringComparison.OrdinalIgnoreCase)) return "Dark";
@@ -58,8 +65,14 @@ public static class ThemeManager
             var uri = actual == "Dark" ? "Themes/DarkTheme.xaml" : "Themes/LightTheme.xaml";
             dictionaries.Add(new ResourceDictionary { Source = new Uri(uri, UriKind.Relative) });
 
+            // VIS-21: high contrast overrides the palette — apply it whenever
+            // the OS is in HC, and roll the overrides back when it is not, so
+            // Light/Dark/System all converge to the correct brushes without
+            // a restart.
             if (SystemParameters.HighContrast)
                 ApplyHighContrast(app);
+            else
+                RemoveHighContrast(app);
         }
         catch (Exception ex)
         {
@@ -69,7 +82,11 @@ public static class ThemeManager
 
     private static void ApplyHighContrast(System.Windows.Application app)
     {
-        void Set(string key, System.Windows.Media.Brush brush) => app.Resources[key] = brush;
+        void Set(string key, System.Windows.Media.Brush brush)
+        {
+            app.Resources[key] = brush;
+            AppliedHighContrastKeys.Add(key);
+        }
 
         Set("AppWindowBackgroundBrush", SystemColors.WindowBrush);
         Set("AppSurfaceBrush", SystemColors.WindowBrush);
@@ -99,6 +116,15 @@ public static class ThemeManager
         Set("MaterialDesign.Brush.ToolTip.Background", SystemColors.InfoBrush);
     }
 
+    /// <summary>Rolls back every key written by <see cref="ApplyHighContrast"/> (VIS-21).</summary>
+    private static void RemoveHighContrast(System.Windows.Application app)
+    {
+        if (AppliedHighContrastKeys.Count == 0) return;
+        foreach (var key in AppliedHighContrastKeys)
+            app.Resources.Remove(key);
+        AppliedHighContrastKeys.Clear();
+    }
+
     public static void ListenForSystemThemeChanges(Func<string> currentMode)
     {
         try
@@ -107,9 +133,25 @@ public static class ThemeManager
             {
                 if (args.Category is UserPreferenceCategory.General or UserPreferenceCategory.VisualStyle)
                 {
-                    if (currentMode() == "System")
+                    // VIS-21: HC transitions matter in *every* appearance mode
+                    // (entering HC with Light/Dark selected, or leaving it in
+                    // System mode), so the palette is re-evaluated always.
+                    // REL-29: the handler runs on a SystemEvents thread during
+                    // app shutdown — never let it throw, and skip the work
+                    // once the dispatcher is going down.
+                    try
                     {
-                        System.Windows.Application.Current?.Dispatcher.Invoke(() => Apply("System"));
+                        var app = System.Windows.Application.Current;
+                        if (app is null || app.Dispatcher.HasShutdownStarted ||
+                            app.Dispatcher.HasShutdownFinished)
+                            return;
+
+                        var mode = currentMode();
+                        app.Dispatcher.BeginInvoke(new Action(() => Apply(mode)));
+                    }
+                    catch (Exception ex)
+                    {
+                        LogService.Error("Failed to react to a system theme change", ex);
                     }
                 }
             };
