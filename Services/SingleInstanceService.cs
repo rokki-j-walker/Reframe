@@ -30,7 +30,9 @@ public static class SingleInstanceService
         }
         catch (Exception ex)
         {
-            LogService.Error("Failed to notify the running WallLift instance", ex);
+            // REL-28: no listener yet (or it is busy) is an expected race
+            // during a double launch — a warning, not an application error.
+            LogService.Warning("Could not notify a running WallLift instance: " + ex.Message);
             return false;
         }
     }

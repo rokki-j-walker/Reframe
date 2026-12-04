@@ -36,15 +36,33 @@ public partial class App : System.Windows.Application
         _singleInstanceMutex = new Mutex(true, SingleInstanceService.MutexName, out var createdNew);
         if (!createdNew)
         {
-            try
+            // PERF-11: never block the dispatcher on the pipe connect. The
+            // notification finishes in the background and the second instance
+            // exits only afterwards, so the activation is not cut off either.
+            var notify = Task.Run(() =>
+                SingleInstanceService.NotifyExistingAsync(e.Args, CancellationToken.None));
+            _ = notify.ContinueWith(task =>
             {
-                Task.Run(() => SingleInstanceService.NotifyExistingAsync(e.Args, CancellationToken.None))
-                    .GetAwaiter().GetResult();
-            }
-            catch { }
-            Shutdown();
+                if (task.IsFaulted)
+                    LogService.Error("Single-instance notification failed", task.Exception);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    // REL-28: a running instance that could not be reached is
+                    // an expected race — tell the user instead of vanishing.
+                    if (task.Status == TaskStatus.RanToCompletion && !task.Result)
+                        ShowAlreadyRunningNotice();
+                    Shutdown();
+                }));
+            }, TaskScheduler.Default);
             return;
         }
+
+        // REL-28: start listening *before* the (potentially long) first-launch
+        // dialog. A second instance connects within 2.5 s and used to give up
+        // while this one was still asking for the language — the activation
+        // and its arguments were silently lost.
+        _pipeCts = new CancellationTokenSource();
+        _ = SingleInstanceService.RunServerAsync(OnInstanceActivated, _pipeCts.Token);
 
         _settings = SettingsStorage.LoadSettings();
         var firstLaunch = !File.Exists(SettingsStorage.SettingsFile);
@@ -76,16 +94,55 @@ public partial class App : System.Windows.Application
         MainWindow = window;
         window.Show();
         ShutdownMode = ShutdownMode.OnMainWindowClose;
+        _mainWindowReady = true;
 
-        _pipeCts = new CancellationTokenSource();
-        _ = SingleInstanceService.RunServerAsync(args =>
+        // REL-28: an activation that arrived while the window did not exist
+        // yet (first-launch dialog) is applied now.
+        if (_pendingActivation is { } pending)
         {
-            Dispatcher.Invoke(() =>
-            {
-                if (MainWindow is MainWindow main)
-                    main.ApplyExternalArguments(args);
-            });
-        }, _pipeCts.Token);
+            _pendingActivation = null;
+            window.ApplyExternalArguments(pending);
+        }
+    }
+
+    /// <summary>Activation args received before the main window existed (REL-28).</summary>
+    private string[]? _pendingActivation;
+
+    /// <summary>True once the main window is shown — see REL-30.</summary>
+    private bool _mainWindowReady;
+
+    private void OnInstanceActivated(string[] args)
+    {
+        // REL-28: BeginInvoke never blocks the pipe listener, and the first
+        // instance may still be inside the modal first-launch dialog.
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (MainWindow is MainWindow main)
+                main.ApplyExternalArguments(args);
+            else
+                _pendingActivation = args;
+        }));
+    }
+
+    private void ShowAlreadyRunningNotice()
+    {
+        try
+        {
+            // The second instance exits before localization is loaded — read
+            // the language (read-only) so the notice is not a raw key.
+            var settings = SettingsStorage.LoadSettings();
+            LocalizationService.Load(settings.Language);
+            MessageBox.Show(null,
+                LocalizationService.T("app.already_running"),
+                LocalizationService.T("app.brand"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            LogService.Warning("Failed to show the already-running notice: " + ex.Message);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -115,5 +172,11 @@ public partial class App : System.Windows.Application
         }
         catch { }
         e.Handled = true;
+
+        // REL-30: before the main window exists the app runs with
+        // OnExplicitShutdown — swallowing the exception here would leave an
+        // invisible process with no window and no way to exit. Finish it.
+        if (!_mainWindowReady)
+            Shutdown(1);
     }
 }

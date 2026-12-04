@@ -21,6 +21,14 @@ public sealed class StyleAnalyzer
 
     private readonly ConcurrentDictionary<string, string> _cache = new(StringComparer.OrdinalIgnoreCase);
     private int _helperFailed;
+    private int _reportedUnavailable;
+
+    /// <summary>
+    /// AI-06: raised when analysis falls back to the filename heuristic —
+    /// (image path, localized summary, raw detail). The "helper unavailable"
+    /// state is reported only once per batch; per-file failures always warn.
+    /// </summary>
+    public Action<string, string, string?>? WarningSink { get; set; }
 
     public async Task<string> ChooseModelAsync(string imagePath, string fallbackModel, CancellationToken token)
     {
@@ -38,6 +46,9 @@ public sealed class StyleAnalyzer
         catch (Exception ex)
         {
             LogService.Error("Style analysis failed; using filename fallback", ex);
+            var unavailable = Volatile.Read(ref _helperFailed) != 0;
+            if (!unavailable || Interlocked.Exchange(ref _reportedUnavailable, 1) == 0)
+                WarningSink?.Invoke(imagePath, ErrorLocalizer.Summary(ex), ErrorLocalizer.TechnicalDetails(ex));
             model = ChooseModelByFilename(imagePath, fallbackModel);
         }
 
@@ -76,45 +87,57 @@ public sealed class StyleAnalyzer
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeoutCts.CancelAfter(TimeSpan.FromMinutes(StyleTimeoutMinutes));
 
-            using var process = Process.Start(psi)
-                ?? throw new InvalidOperationException("Failed to start the style analyzer helper.");
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(token);
-            var stderrTask = process.StandardError.ReadToEndAsync(token);
-
-            try
+            var process = Process.Start(psi);
+            if (process is null)
             {
-                await process.WaitForExitAsync(timeoutCts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
-
-                // REL-24: observe the reader tasks of the killed process.
-                try { await Task.WhenAll(stdoutTask, stderrTask); } catch { }
-
-                // AI-04: a real cancel stays a cancel; the 3-minute timeout
-                // means the helper hung. Treat it as a helper failure (so the
-                // next files do not each wait 3 minutes) and let the caller
-                // fall back to the filename heuristic for this file.
-                if (token.IsCancellationRequested)
-                    throw new OperationCanceledException(token);
-
+                // AI-06: a launch failure is a helper-level problem — it will
+                // fail for every remaining file, so it disables the helper.
                 Interlocked.Exchange(ref _helperFailed, 1);
-                throw new TimeoutException(
-                    $"Style analyzer helper timed out after {StyleTimeoutMinutes} minutes.");
+                throw new InvalidOperationException("Failed to start the style analyzer helper.");
             }
 
-            var stdout = await stdoutTask;
-            var stderr = await stderrTask;
-            if (process.ExitCode != 0)
+            using (process)
             {
-                Interlocked.Exchange(ref _helperFailed, 1);
-                throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
+                var stdoutTask = process.StandardOutput.ReadToEndAsync(token);
+                var stderrTask = process.StandardError.ReadToEndAsync(token);
+
+                try
+                {
+                    await process.WaitForExitAsync(timeoutCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    try { process.Kill(entireProcessTree: true); } catch { }
+
+                    // REL-24: observe the reader tasks of the killed process.
+                    try { await Task.WhenAll(stdoutTask, stderrTask); } catch { }
+
+                    // AI-04: a real cancel stays a cancel; the 3-minute timeout
+                    // means the helper hung. Treat it as a helper failure (so
+                    // the next files do not each wait 3 minutes) and let the
+                    // caller fall back to the filename heuristic for this file.
+                    if (token.IsCancellationRequested)
+                        throw new OperationCanceledException(token);
+
+                    Interlocked.Exchange(ref _helperFailed, 1);
+                    throw new LocalizedMessageException(LocalizationService.T(
+                        "processor.style_timeout", ("minutes", StyleTimeoutMinutes)));
+                }
+
+                var stdout = await stdoutTask;
+                var stderr = await stderrTask;
+                if (process.ExitCode != 0)
+                {
+                    // AI-06: a non-zero exit is usually one bad image — fall
+                    // back for *this* file only, never for the whole batch.
+                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
+                }
             }
 
             if (!File.Exists(outputPath))
             {
-                Interlocked.Exchange(ref _helperFailed, 1);
+                // AI-06: same as above — one missing output must not disable
+                // the analysis for every following file.
                 throw new FileNotFoundException("Style analyzer helper did not create its output file.", outputPath);
             }
 

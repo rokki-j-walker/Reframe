@@ -161,10 +161,13 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="PauseHint" Style="{StaticResource HintText}" VerticalAlignment="Center" />
+                <!-- VIS-25: this hint was an empty, never-updated element. -->
+                <TextBlock x:Name="PauseHint" Style="{StaticResource HintText}" VerticalAlignment="Center"
+                           Text="{loc:Loc progress.pause_hint}" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <!-- VIS-24: focusable so the compact mode is reachable by keyboard/screen reader. -->
                     <Button x:Name="CompactToggleButton" Style="{StaticResource SecondaryButton}" Click="Compact_Click"
-                            Margin="0,0,8,0" Content="{loc:Loc progress.compact}" Focusable="False" />
+                            Margin="0,0,8,0" Content="{loc:Loc progress.compact}" />
                     <Button x:Name="PauseButton" Style="{StaticResource SecondaryButton}" Click="Pause_Click"
                             Margin="0,0,8,0" Content="{loc:Loc progress.pause_button}" />
                     <Button x:Name="CancelButton" Style="{StaticResource DangerTextButton}" Click="Cancel_Click"

@@ -13,7 +13,7 @@ using WallLift.Models;
 
 namespace WallLift.Services;
 
-public sealed class ImageProcessor
+public sealed class ImageProcessor : IDisposable
 {
     public static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -104,8 +104,11 @@ public sealed class ImageProcessor
     private readonly CancellationTokenSource _cts = new();
     private readonly ManualResetEventSlim _pauseEvent = new(true);
     private readonly object _outputLock = new();
+    /// <summary>Guards the AI parameter triple and its persistence (REL-26).</summary>
+    private readonly object _settingsLock = new();
     private readonly HashSet<string> _reservedOutputs = new(StringComparer.OrdinalIgnoreCase);
     private readonly StyleAnalyzer _styleAnalyzer = new();
+    private bool _disposed;
 
     public CancellationToken Token => _cts.Token;
     public bool IsPaused => !_pauseEvent.IsSet;
@@ -137,6 +140,10 @@ public sealed class ImageProcessor
         CleanupTempFiles();
         Files.AddRange(FindImages());
         Stats.TotalCount = Files.Count;
+
+        // AI-06: a per-file style-analysis failure falls back to the filename
+        // heuristic for that file only — and the user sees it as a warning.
+        _styleAnalyzer.WarningSink = RecordStyleFallback;
     }
 
     private void CleanupTempFiles()
@@ -318,6 +325,24 @@ public sealed class ImageProcessor
         AiFallback?.Invoke(Path.GetFileName(file), reason, detail ?? reason);
     }
 
+    /// <summary>
+    /// AI-06: style analysis could not run for this file — the filename
+    /// heuristic picks the model instead, and the user is told (the old
+    /// behaviour disabled analysis for the whole batch, silently).
+    /// </summary>
+    private void RecordStyleFallback(string file, string summary, string? detail)
+    {
+        var line = LocalizationService.T("processor.style_analysis_warning",
+            ("filename", Path.GetFileName(file)), ("error", summary));
+        LogService.Warning(line);
+        if (!string.IsNullOrWhiteSpace(detail)) LogService.Info("Style analysis detail: " + detail);
+        lock (Stats)
+        {
+            if (Warnings.Count < MaxStatsEntries) Warnings.Add(line);
+        }
+        AiFallback?.Invoke(Path.GetFileName(file), summary, detail ?? summary);
+    }
+
     /// <summary>Header-only image size, used to budget AI output before decoding.</summary>
     internal static (int Width, int Height)? TryReadImageSize(string path)
     {
@@ -426,28 +451,31 @@ public sealed class ImageProcessor
     {
         if (result.Status == "cancelled") return;
 
+        string name;
+        string? error = null;
+        string? detail = null;
+        int done, total, percent;
+
         lock (Stats)
         {
             Stats.DoneCount++;
-            var name = Path.GetFileName(file);
+            name = Path.GetFileName(file);
             if (result.Status == "copied")
             {
                 Stats.CopiedCount++;
                 if (Stats.CopiedFiles.Count < MaxStatsEntries) Stats.CopiedFiles.Add(name);
-                FileCopied?.Invoke(name);
             }
             else if (result.Status == "processed")
             {
                 Stats.ProcessedCount++;
                 if (Stats.ProcessedFiles.Count < MaxStatsEntries) Stats.ProcessedFiles.Add(name);
-                FileProcessed?.Invoke(name);
             }
             else
             {
                 Stats.ErrorCount++;
                 if (Stats.ErrorFiles.Count < MaxStatsEntries) Stats.ErrorFiles.Add(name);
-                var error = string.IsNullOrWhiteSpace(result.Error) ? "unknown" : result.Error;
-                var detail = string.IsNullOrWhiteSpace(result.Detail)
+                error = string.IsNullOrWhiteSpace(result.Error) ? "unknown" : result.Error;
+                detail = string.IsNullOrWhiteSpace(result.Detail)
                     ? result.Error
                     : result.Detail;
                 if (Errors.Count < MaxStatsEntries)
@@ -459,11 +487,25 @@ public sealed class ImageProcessor
                     if (!string.IsNullOrWhiteSpace(detail) && detail != error)
                         Errors.Add("    " + detail);
                 }
-                FileError?.Invoke(name, error, detail!);
             }
+
+            // PERF-09: snapshot the counters for the progress event while
+            // still holding the lock — with MaxWorkers > 1 a later worker
+            // must not be able to publish a *lower* value after this one.
+            done = Stats.DoneCount;
+            total = Stats.TotalCount;
+            percent = Stats.TotalPercent;
         }
 
-        TotalProgressChanged?.Invoke(Stats.DoneCount, Stats.TotalCount, Stats.TotalPercent);
+        // PERF-09: every event fires *outside* the lock. The UI handlers do a
+        // synchronous Dispatcher.Invoke, so raising them under the lock would
+        // couple it to the UI thread (a latent deadlock for any future
+        // synchronous wait).
+        if (result.Status == "copied") FileCopied?.Invoke(name);
+        else if (result.Status == "processed") FileProcessed?.Invoke(name);
+        else FileError?.Invoke(name, error!, detail!);
+
+        TotalProgressChanged?.Invoke(done, total, percent);
         StatsChanged?.Invoke(Stats);
     }
 
@@ -731,14 +773,21 @@ public sealed class ImageProcessor
     private string ReserveOutputPath(string sourceFile, string extension)
     {
         var baseName = Path.GetFileNameWithoutExtension(sourceFile);
+        var sourcePath = Path.GetFullPath(sourceFile);
         lock (_outputLock)
         {
             var candidate = Path.Combine(ResultDir, baseName + extension);
             var counter = 1;
 
+            // FUN-25: the source itself is never a valid destination — in
+            // files mode a selected file may live inside the result folder,
+            // and with OverwriteFiles the candidate can be the source path.
+            bool IsSource(string path) =>
+                string.Equals(Path.GetFullPath(path), sourcePath, StringComparison.OrdinalIgnoreCase);
+
             if (Settings.OverwriteFiles)
             {
-                while (!_reservedOutputs.Add(candidate))
+                while (!_reservedOutputs.Add(candidate) || IsSource(candidate))
                 {
                     candidate = Path.Combine(ResultDir, $"{baseName}_{counter}{extension}");
                     counter++;
@@ -746,7 +795,7 @@ public sealed class ImageProcessor
                 return candidate;
             }
 
-            while (File.Exists(candidate) || !_reservedOutputs.Add(candidate))
+            while (File.Exists(candidate) || IsSource(candidate) || !_reservedOutputs.Add(candidate))
             {
                 candidate = Path.Combine(ResultDir, $"{baseName}_{counter}{extension}");
                 counter++;
@@ -759,7 +808,7 @@ public sealed class ImageProcessor
         }
     }
 
-    private static async Task CopyFileAtomicAsync(string source, string destination)
+    private async Task CopyFileAtomicAsync(string source, string destination)
     {
         var temp = destination + ".tmp-" + Guid.NewGuid().ToString("N");
         try
@@ -769,8 +818,12 @@ public sealed class ImageProcessor
             await using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None,
                              256 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                await input.CopyToAsync(output);
+                // REL-22: pass the token — a Cancel during a multi-GB copy
+                // must abort mid-transfer, not only before the delegate runs.
+                await input.CopyToAsync(output, Token);
             }
+
+            Token.ThrowIfCancellationRequested();
             File.Move(temp, destination, true);
         }
         finally
@@ -795,6 +848,10 @@ public sealed class ImageProcessor
 
         await Task.Run(() =>
         {
+            // REL-22: token checks between stages — Task.Run's token only
+            // guards the start of the delegate, so a Cancel during a long
+            // encode used to run to completion regardless.
+            Token.ThrowIfCancellationRequested();
             using var source = format is "jpg" ? FlattenForOpaque(bitmap) : null;
             var bitmapToSave = source ?? bitmap;
             using var image = SKImage.FromBitmap(bitmapToSave);
@@ -809,11 +866,13 @@ public sealed class ImageProcessor
             if (data is null)
                 throw new LocalizedMessageException(LocalizationService.T("processor.error.encode",
                     ("format", format.ToUpperInvariant())));
+            Token.ThrowIfCancellationRequested();
             var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
             try
             {
                 using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                     data.SaveTo(stream);
+                Token.ThrowIfCancellationRequested();
                 File.Move(temp, path, true);
             }
             finally
@@ -834,8 +893,31 @@ public sealed class ImageProcessor
         return flattened;
     }
 
-    private static void SaveTiff(SKBitmap bitmap, string path)
+    /// <summary>
+    /// FUN-27: Skia decodes premultiplied; WPF's <c>Bgra32</c> is straight
+    /// alpha. Feeding premul bytes over as Bgra32 darkens every
+    /// half-transparent pixel in the saved TIFF. The data is handed to WPF as
+    /// <c>Pbgra32</c> (which matches Skia's layout) and converted to
+    /// <c>Bgra32</c>, which unpremultiplies correctly.
+    /// </summary>
+    private static BitmapSource ToStraightAlphaBitmapSource(int width, int height, byte[] pixels, int stride,
+        SKAlphaType alphaType)
     {
+        var source = BitmapSource.Create(width, height, 96, 96,
+            alphaType == SKAlphaType.Premul ? PixelFormats.Pbgra32 : PixelFormats.Bgra32,
+            null, pixels, stride);
+        source.Freeze();
+
+        if (source.Format == PixelFormats.Bgra32) return source;
+
+        var straight = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        straight.Freeze();
+        return straight;
+    }
+
+    private void SaveTiff(SKBitmap bitmap, string path)
+    {
+        Token.ThrowIfCancellationRequested();
         using var converted = bitmap.ColorType == SKColorType.Bgra8888
             ? null
             : bitmap.Copy(SKColorType.Bgra8888);
@@ -852,9 +934,8 @@ public sealed class ImageProcessor
         var pixels = new byte[(int)byteCount];
         Marshal.Copy(source.GetPixels(), pixels, 0, pixels.Length);
 
-        var bitmapSource = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null,
-            pixels, stride);
-        bitmapSource.Freeze();
+        Token.ThrowIfCancellationRequested();
+        var bitmapSource = ToStraightAlphaBitmapSource(width, height, pixels, stride, source.AlphaType);
 
         var encoder = new TiffBitmapEncoder { Compression = TiffCompressOption.Zip };
         encoder.Frames.Add(BitmapFrame.Create(bitmapSource));
@@ -862,8 +943,10 @@ public sealed class ImageProcessor
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
+            Token.ThrowIfCancellationRequested();
             using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                 encoder.Save(stream);
+            Token.ThrowIfCancellationRequested();
             File.Move(temp, path, true);
         }
         finally
@@ -872,8 +955,9 @@ public sealed class ImageProcessor
         }
     }
 
-    private static void SaveBmp(SKBitmap bitmap, string path)
+    private void SaveBmp(SKBitmap bitmap, string path)
     {
+        Token.ThrowIfCancellationRequested();
         using var flattened = FlattenForOpaque(bitmap);
         var source = flattened ?? bitmap;
         var width = source.Width;
@@ -887,6 +971,7 @@ public sealed class ImageProcessor
         var pixels = new byte[(int)byteCount];
         Marshal.Copy(source.GetPixels(), pixels, 0, pixels.Length);
 
+        Token.ThrowIfCancellationRequested();
         var bitmapSource = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null,
             pixels, stride);
         bitmapSource.Freeze();
@@ -897,8 +982,10 @@ public sealed class ImageProcessor
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
+            Token.ThrowIfCancellationRequested();
             using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                 encoder.Save(stream);
+            Token.ThrowIfCancellationRequested();
             File.Move(temp, path, true);
         }
         finally
@@ -911,6 +998,7 @@ public sealed class ImageProcessor
     {
         SKBitmap? bitmap = null;
         var origin = SKEncodedOrigin.TopLeft;
+        var originKnown = false;
 
         try
         {
@@ -919,6 +1007,7 @@ public sealed class ImageProcessor
             if (codec is not null)
             {
                 origin = codec.EncodedOrigin;
+                originKnown = true;
                 var info = new SKImageInfo(codec.Info.Width, codec.Info.Height,
                     SKColorType.Bgra8888, SKAlphaType.Premul);
                 if ((long)info.Width * info.Height > MaxPixels)
@@ -945,11 +1034,19 @@ public sealed class ImageProcessor
 
         if (bitmap is null)
         {
+            // FUN-26: SKBitmap.Decode ignores EXIF (it re-uses the codec
+            // above, whose origin we already know); only the pure WPF
+            // fallback needs its orientation read from the metadata.
             try { bitmap = SKBitmap.Decode(file); }
             catch (Exception ex) { LogService.Error($"SKBitmap.Decode failed for {file}", ex); }
 
             if (bitmap is null)
-                bitmap = DecodeWithWpf(file);
+            {
+                var wpf = DecodeWithWpf(file);
+                bitmap = wpf?.Bitmap;
+                if (!originKnown)
+                    origin = wpf?.Origin ?? SKEncodedOrigin.TopLeft;
+            }
 
             if (bitmap is null)
                 throw new LocalizedMessageException(LocalizationService.T("processor.error.decode"));
@@ -999,7 +1096,7 @@ public sealed class ImageProcessor
         return result;
     }
 
-    private static SKBitmap? DecodeWithWpf(string file)
+    private static (SKBitmap Bitmap, SKEncodedOrigin Origin)? DecodeWithWpf(string file)
     {
         try
         {
@@ -1007,6 +1104,9 @@ public sealed class ImageProcessor
             var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat,
                 BitmapCacheOption.OnLoad);
             var frame = decoder.Frames[0];
+            // FUN-26: the WPF fallback used to drop the EXIF orientation,
+            // leaving such photos in their raw (rotated) pixel layout.
+            var origin = ReadWpfOrientation(frame);
             var converted = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
             var width = converted.PixelWidth;
             var height = converted.PixelHeight;
@@ -1017,13 +1117,51 @@ public sealed class ImageProcessor
             var bitmap = new SKBitmap(new SKImageInfo(width, height,
                 SKColorType.Bgra8888, SKAlphaType.Premul));
             Marshal.Copy(pixels, 0, bitmap.GetPixels(), pixels.Length);
-            return bitmap;
+            return (bitmap, origin);
         }
         catch (Exception ex)
         {
             LogService.Error($"WPF decoder failed for {file}", ex);
             return null;
         }
+    }
+
+    /// <summary>EXIF orientation tag (IFD #274); Skia's enum shares the EXIF numbering 1–8.</summary>
+    private static readonly string[] OrientationQueries =
+    {
+        "/app1/ifd/{ushort=274}",   // JPEG (APP1/EXIF)
+        "/ifd/{ushort=274}",        // TIFF
+        "/eXIf/{ushort=274}",       // PNG eXIf chunk (best effort)
+    };
+
+    private static SKEncodedOrigin ReadWpfOrientation(BitmapFrame frame)
+    {
+        try
+        {
+            if (frame.Metadata is BitmapMetadata metadata)
+            {
+                foreach (var query in OrientationQueries)
+                {
+                    var raw = metadata.GetQuery(query);
+                    var value = raw switch
+                    {
+                        ushort u => (int)u,
+                        int i => i,
+                        long l => (int)l,
+                        _ => 0,
+                    };
+                    if (value is >= 1 and <= 8)
+                        return (SKEncodedOrigin)value;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // No orientation tag is normal; only a broken query is worth a line.
+            LogService.Info($"No readable EXIF orientation tag: {ex.Message}");
+        }
+
+        return SKEncodedOrigin.TopLeft;
     }
 
     /// <param name="source">
@@ -1077,31 +1215,49 @@ public sealed class ImageProcessor
 
                 if (result.Ok)
                 {
-                    if (attempt.Gpu != Settings.AiGpuId ||
-                        attempt.Tile != Settings.AiTileSize ||
-                        attempt.Threads != Settings.AiThreadConfig)
+                    // REL-26: workers update the AI triple under one lock so
+                    // a concurrent BuildAiAttempts/SaveSettings can never
+                    // observe (or persist) a half-updated mixture.
+                    lock (_settingsLock)
                     {
-                        LogService.Info($"AI fallback: gpu={attempt.Gpu}, tile={attempt.Tile}, threads={attempt.Threads}");
-                        Settings.AiGpuId = attempt.Gpu;
-                        Settings.AiTileSize = attempt.Tile;
-                        Settings.AiThreadConfig = attempt.Threads;
-                        PersistAiFallbackSettings();
+                        if (attempt.Gpu != Settings.AiGpuId ||
+                            attempt.Tile != Settings.AiTileSize ||
+                            attempt.Threads != Settings.AiThreadConfig)
+                        {
+                            LogService.Info($"AI fallback: gpu={attempt.Gpu}, tile={attempt.Tile}, threads={attempt.Threads}");
+                            Settings.AiGpuId = attempt.Gpu;
+                            Settings.AiTileSize = attempt.Tile;
+                            Settings.AiThreadConfig = attempt.Threads;
+                            PersistAiFallbackSettings();
+                        }
                     }
 
                     var finalOutput = Path.Combine(Path.GetTempPath(),
                         "walllift_ai_result_" + Guid.NewGuid().ToString("N") + ".png");
-                    // Same volume: a move avoids copying a multi-MB 4x PNG.
                     try
                     {
-                        File.Move(outputFromAi, finalOutput, true);
-                    }
-                    catch (IOException)
-                    {
-                        File.Copy(outputFromAi, finalOutput, true);
-                    }
+                        // Same volume: a move avoids copying a multi-MB 4x PNG.
+                        try
+                        {
+                            File.Move(outputFromAi, finalOutput, true);
+                        }
+                        catch (IOException)
+                        {
+                            File.Copy(outputFromAi, finalOutput, true);
+                        }
 
-                    if (Settings.AiCooldownSeconds > 0)
-                        await Task.Delay(TimeSpan.FromSeconds(Settings.AiCooldownSeconds), Token);
+                        if (Settings.AiCooldownSeconds > 0)
+                            await Task.Delay(TimeSpan.FromSeconds(Settings.AiCooldownSeconds), Token);
+                    }
+                    catch
+                    {
+                        // REL-23: anything that leaves this method without
+                        // returning the file (a cancel during the cooldown
+                        // above) must remove the %TEMP% copy — otherwise a
+                        // multi-hundred-MB orphan stays forever.
+                        TryDelete(finalOutput);
+                        throw;
+                    }
 
                     return finalOutput;
                 }
@@ -1137,6 +1293,14 @@ public sealed class ImageProcessor
     /// </summary>
     private void PersistAiFallbackSettings()
     {
+        // REG-06: the user opted out of "Save last settings" — a fallback
+        // during a run must not silently rewrite the processing keys.
+        if (!Settings.SaveSettings)
+        {
+            LogService.Info("AI fallback parameters not persisted: saving settings is disabled");
+            return;
+        }
+
         try
         {
             SettingsStorage.SaveSettings(Settings, saveProcessing: true);
@@ -1156,28 +1320,39 @@ public sealed class ImageProcessor
                 attempts.Add(new AiAttempt(gpu, tile, threads));
         }
 
+        // REL-26: snapshot the triple under the same lock the writers use.
+        int configuredGpu;
+        int configuredTile;
+        string configuredThreads;
+        lock (_settingsLock)
+        {
+            configuredGpu = Settings.AiGpuId;
+            configuredTile = Settings.AiTileSize;
+            configuredThreads = Settings.AiThreadConfig;
+        }
+
         var gpus = GpuService.GetOptions();
-        var selected = GpuService.Resolve(Settings.AiGpuId);
+        var selected = GpuService.Resolve(configuredGpu);
         var preferred = gpus.FirstOrDefault(g => !g.IsIntegrated);
 
         if (selected.IsIntegrated && preferred is not null && preferred.Index != selected.Index)
         {
             // Integrated GPUs often fail with vkAllocateMemory; start with the
             // discrete adapter and a conservative tile.
-            Add(preferred.Index, Math.Min(Settings.AiTileSize, 128), "1:1:1");
+            Add(preferred.Index, Math.Min(configuredTile, 128), "1:1:1");
             Add(preferred.Index, 64, "1:1:1");
-            Add(selected.Index, Math.Min(Settings.AiTileSize, 64), "1:1:1");
+            Add(selected.Index, Math.Min(configuredTile, 64), "1:1:1");
             return attempts;
         }
 
-        Add(Settings.AiGpuId, Settings.AiTileSize, Settings.AiThreadConfig);
-        if (Settings.AiGpuId != 0)
+        Add(configuredGpu, configuredTile, configuredThreads);
+        if (configuredGpu != 0)
         {
-            Add(0, Math.Min(Settings.AiTileSize, 128), "1:1:1");
+            Add(0, Math.Min(configuredTile, 128), "1:1:1");
             Add(0, 64, "1:1:1");
         }
-        Add(Settings.AiGpuId, Math.Min(Settings.AiTileSize, 128), "1:1:1");
-        Add(Settings.AiGpuId, 64, "1:1:1");
+        Add(configuredGpu, Math.Min(configuredTile, 128), "1:1:1");
+        Add(configuredGpu, 64, "1:1:1");
         return attempts;
     }
 
@@ -1266,6 +1441,26 @@ public sealed class ImageProcessor
     private void Finish(bool cancelled, int errorsCount)
     {
         Finished?.Invoke(cancelled, errorsCount, ResultDir);
+    }
+
+    /// <summary>
+    /// REL-25: every run allocates a <see cref="CancellationTokenSource"/>
+    /// and a <see cref="ManualResetEventSlim"/> (whose <c>Wait</c> holds a
+    /// kernel handle) — release them when the owning progress window closes,
+    /// otherwise a series of runs leaks handles.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        // Wake a paused worker first so it can observe the cancellation and
+        // exit before the primitives go away.
+        try { _pauseEvent.Set(); } catch (ObjectDisposedException) { }
+        try { _cts.Cancel(); } catch (ObjectDisposedException) { }
+        try { _pauseEvent.Dispose(); } catch { }
+        try { _cts.Dispose(); } catch { }
+        GC.SuppressFinalize(this);
     }
 
     private static void TryDelete(string path)

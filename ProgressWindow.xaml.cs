@@ -88,13 +88,22 @@ public partial class ProgressWindow : Window
 
         Loaded += ProgressWindow_Loaded;
         SizeChanged += (_, _) => UpdateContentWidth();
-        Closed += (_, _) => _closed = true;
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            // REL-25: the processor owns a CTS and a pause event with a
+            // kernel handle — release them with the window.
+            _processor.Dispose();
+        };
     }
 
     private void UpdateContentWidth()
     {
         if (ProgressContentGrid is null) return;
-        ProgressContentGrid.Width = Math.Clamp(ActualWidth - 32, 600, 1100);
+        var available = ActualWidth - 32;
+        // VIS-26: never force the grid wider than the viewport — on a small
+        // work area (high DPI) the fixed 600-dip floor used to clip it.
+        ProgressContentGrid.Width = Math.Clamp(available, Math.Min(600, available), 1100);
     }
 
     /// <summary>
@@ -136,23 +145,41 @@ public partial class ProgressWindow : Window
                 if (_closed) return;
                 _finished = true;
                 StateText.Text = LocalizationService.T("progress.finished_errors", ("count", 1));
+                CompactStateText.Text = StateText.Text;
                 ResultPathText.Text = LocalizationService.T("progress.result", ("path", _processor.ResultDir));
-                PauseButton.IsEnabled = false;
-                CancelButton.Visibility = Visibility.Collapsed;
-                CloseButton.Visibility = Visibility.Visible;
-                OpenResultButton.Visibility = Visibility.Visible;
+                ResultPathText.ToolTip = _processor.ResultDir;
+                // VIS-22: the failure path must reach the same end state as
+                // OnFinished — including the compact layout, where Pause/Cancel
+                // used to stay enabled and the Close button never appeared.
+                ApplyFinishedControls();
             });
         }
     }
 
     private void UpdateStats(ProcessingStats stats)
     {
+        // PERF-09: workers mutate the counters under lock(stats); read them
+        // under the same lock so the three headers always show one
+        // consistent cut instead of a mix of two moments.
+        int copied, processed, errors, total;
+        double copiedPercent, processedPercent, errorPercent;
+        lock (stats)
+        {
+            copied = stats.CopiedCount;
+            processed = stats.ProcessedCount;
+            errors = stats.ErrorCount;
+            total = stats.TotalCount;
+            copiedPercent = stats.CopiedPercent;
+            processedPercent = stats.ProcessedPercent;
+            errorPercent = stats.ErrorPercent;
+        }
+
         CopiedHeader.Text = LocalizationService.T("progress.copied",
-            ("count", stats.CopiedCount), ("total", stats.TotalCount), ("percent", stats.CopiedPercent));
+            ("count", copied), ("total", total), ("percent", copiedPercent));
         ProcessedHeader.Text = LocalizationService.T("progress.processed",
-            ("count", stats.ProcessedCount), ("total", stats.TotalCount), ("percent", stats.ProcessedPercent));
+            ("count", processed), ("total", total), ("percent", processedPercent));
         ErrorsHeader.Text = LocalizationService.T("progress.errors",
-            ("count", stats.ErrorCount), ("total", stats.TotalCount), ("percent", stats.ErrorPercent));
+            ("count", errors), ("total", total), ("percent", errorPercent));
     }
 
     /// <summary>
@@ -196,11 +223,12 @@ public partial class ProgressWindow : Window
         // VIS-18: warnings never go into ErrorsBox — the header says
         // "Errors: 0" while the list showed a row, which read as a bug.
         if (_closed || WarningsBox is null) return;
+        // VIS-23: apply the cap *before* touching the header — otherwise the
+        // count kept growing past the 2000 rows actually in the list.
+        if (WarningsBox.Items.Count >= 2000) return;
+
         WarningsColumn.Width = new GridLength(1, GridUnitType.Star);
         WarningsCard.Visibility = Visibility.Visible;
-        WarningsHeader.Text = LocalizationService.T("progress.warnings_header_count",
-            ("count", WarningsBox.Items.Count + 1));
-        if (WarningsBox.Items.Count >= 2000) return;
         var item = new ListBoxItem
         {
             // LOC-02: localized summary in the list, raw detail on hover.
@@ -210,6 +238,8 @@ public partial class ProgressWindow : Window
             Padding = new Thickness(4, 2, 4, 2),
         };
         WarningsBox.Items.Add(item);
+        WarningsHeader.Text = LocalizationService.T("progress.warnings_header_count",
+            ("count", WarningsBox.Items.Count));
         if (ShouldScroll(WarningsBox.Items.Count, interval: 5))
             WarningsBox.ScrollIntoView(item);
     }
@@ -237,6 +267,24 @@ public partial class ProgressWindow : Window
             ErrorReportText.Visibility = Visibility.Visible;
         }
 
+        ApplyFinishedControls();
+        if (!cancelled)
+        {
+            CurrentBar.Value = 100;
+            CompactBar.Value = 100;
+            CurrentText.Text = LocalizationService.T("progress.current.percent", ("percent", 100));
+        }
+
+        if (_closeRequested) Close();
+    }
+
+    /// <summary>
+    /// Shared end state for both layouts (VIS-22): normal and compact
+    /// controls must switch together whether the run finished or the
+    /// processor threw.
+    /// </summary>
+    private void ApplyFinishedControls()
+    {
         PauseButton.IsEnabled = false;
         PauseButton.Content = LocalizationService.T("progress.pause_button");
         CancelButton.Visibility = Visibility.Collapsed;
@@ -246,14 +294,6 @@ public partial class ProgressWindow : Window
         CompactPauseButton.Visibility = Visibility.Collapsed;
         CompactOpenResultButton.Visibility = Visibility.Visible;
         CompactCloseButton.Visibility = Visibility.Visible;
-        if (!cancelled)
-        {
-            CurrentBar.Value = 100;
-            CompactBar.Value = 100;
-            CurrentText.Text = LocalizationService.T("progress.current.percent", ("percent", 100));
-        }
-
-        if (_closeRequested) Close();
     }
 
     private void Pause_Click(object sender, RoutedEventArgs e)
@@ -429,9 +469,29 @@ public partial class ProgressWindow : Window
         if (_closed || Dispatcher.HasShutdownStarted) return;
         try
         {
-            Dispatcher.Invoke(action);
+            Dispatcher.Invoke(() =>
+            {
+                try
+                {
+                    action();
+                }
+                catch (Exception ex)
+                {
+                    // REL-32: an exception from the update delegate itself is
+                    // a real defect (e.g. touching a closed element) — log it
+                    // instead of silently killing every later update.
+                    LogService.Error("Progress UI update failed", ex);
+                }
+            });
         }
-        catch (TaskCanceledException) { }
-        catch (InvalidOperationException) { }
+        catch (TaskCanceledException)
+        {
+            // Expected: the window/dispatcher went away between the check
+            // and the call.
+        }
+        catch (InvalidOperationException)
+        {
+            // The dispatcher shut down between the check and the call.
+        }
     }
 }

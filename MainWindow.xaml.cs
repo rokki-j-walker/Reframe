@@ -29,6 +29,8 @@ public partial class MainWindow : Window
     private bool _busy;
     private bool _inlineAiLayout;
     private ProgressWindow? _progressWindow;
+    /// <summary>Activation args that arrived before Loaded ran (FUN-28).</summary>
+    private string[]? _pendingExternalArguments;
 
     public MainWindow(AppSettings settings)
     {
@@ -70,6 +72,20 @@ public partial class MainWindow : Window
         Show();
         Activate();
 
+        // FUN-28: MainWindow_Loaded writes the saved folder/mode and would
+        // overwrite arguments that land before it runs — buffer them and
+        // apply after Loaded instead.
+        if (!IsLoaded)
+        {
+            _pendingExternalArguments = args;
+            return;
+        }
+
+        ApplyArgumentsCore(args);
+    }
+
+    private void ApplyArgumentsCore(string[] args)
+    {
         foreach (var raw in args)
         {
             var path = raw.Trim().Trim('"');
@@ -192,6 +208,14 @@ public partial class MainWindow : Window
         _initializing = false;
         UpdateContentWidth();
         UpdateResponsiveLayout();
+
+        // FUN-28: now that the saved folder/mode are in place, apply the
+        // activation arguments that arrived before Loaded.
+        if (_pendingExternalArguments is { } pending)
+        {
+            _pendingExternalArguments = null;
+            ApplyArgumentsCore(pending);
+        }
     }
 
     private void UpdateContentWidth()
@@ -200,7 +224,9 @@ public partial class MainWindow : Window
         var available = ActualWidth - 24;
         // Never force the content wider than the viewport: the ScrollViewer
         // (VIS-13) must not need a horizontal scrollbar on small screens.
-        MainContentGrid.Width = Math.Clamp(available, Math.Min(600, available), 1540);
+        // VIS-27: Math.Min can never produce a negative width (the old
+        // Math.Clamp form could, in theory, on a degenerate viewport).
+        MainContentGrid.Width = Math.Max(0, Math.Min(available, 1540));
     }
 
     private void UpdateResponsiveLayout()

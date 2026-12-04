@@ -112,8 +112,19 @@ public static class SettingsStorage
             }
         }
 
-        root["schema_version"] = CurrentSchemaVersion;
+        RaiseSchemaVersion(root);
         return present;
+    }
+
+    /// <summary>
+    /// REG-08: the schema version only ever moves forward — a downgrade of
+    /// the application must not mark a newer file as an older schema.
+    /// </summary>
+    /// <remarks>Caller must hold <see cref="Sync"/>.</remarks>
+    private static void RaiseSchemaVersion(JsonObject root)
+    {
+        if (GetInt(root, "schema_version", 1) < CurrentSchemaVersion)
+            root["schema_version"] = CurrentSchemaVersion;
     }
 
     /// <summary>True when the JSON still carries Python-era keys (REG-03).</summary>
@@ -198,7 +209,7 @@ public static class SettingsStorage
         {
             var root = LoadObject();
             MigrateLegacyKeys(root);
-            root["schema_version"] = CurrentSchemaVersion;
+            RaiseSchemaVersion(root);
 
             // Program settings are always persisted.
             root["language"] = s.Language;
