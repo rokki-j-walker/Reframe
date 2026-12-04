@@ -184,12 +184,64 @@ public static class UpdateChecker
             if (hash is null || name is null) continue;
 
             name = name.TrimStart('*');
-            if (name.Equals(installerName, StringComparison.OrdinalIgnoreCase) ||
-                name.EndsWith("setup-windows-x64.exe", StringComparison.OrdinalIgnoreCase))
+            // SEC-12: only the exact installer name counts — a same-rooted
+            // line ("other-setup-windows-x64.exe") must never be mistaken for
+            // ours, otherwise ExpectedSha256 points at a foreign file and the
+            // update is rejected forever (fail-closed, but still a denial of
+            // service).
+            if (name.Equals(installerName, StringComparison.OrdinalIgnoreCase))
                 return hash.ToLowerInvariant();
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Seconds without a single byte before the installer download is
+    /// declared stalled (REL-21): <see cref="HttpClient.Timeout"/> covers
+    /// only the headers, so a silently dead connection needs its own bound.
+    /// Mutable for tests.
+    /// </summary>
+    internal static TimeSpan DownloadIdleTimeout = TimeSpan.FromSeconds(120);
+
+    internal const int DownloadAttempts = 3;
+
+    private static bool IsTransientDownloadFailure(Exception ex) => ex switch
+    {
+        UserMessageException user => user.Key is
+            "update.error.download_stalled" or
+            "update.error.incomplete" or
+            "update.error.empty",
+        HttpRequestException => true,
+        IOException => true,
+        TimeoutException => true,
+        _ => false,
+    };
+
+    /// <summary>
+    /// Races every read against <see cref="DownloadIdleTimeout"/> so a peer
+    /// that stops sending without closing the connection cannot pin the
+    /// progress bar forever (REL-21).
+    /// </summary>
+    private static async Task<int> ReadWithIdleTimeoutAsync(
+        Stream stream, Memory<byte> buffer, TimeSpan idleTimeout, CancellationToken token)
+    {
+        var readTask = stream.ReadAsync(buffer, token).AsTask();
+        var winner = await Task.WhenAny(readTask, Task.Delay(idleTimeout, token));
+        if (winner == readTask) return await readTask;
+
+        token.ThrowIfCancellationRequested();
+
+        // Abandon the read (disposing the response completes it) while
+        // observing its eventual fault (REL-24 hygiene).
+        _ = readTask.ContinueWith(
+            t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        throw new UserMessageException("update.error.download_stalled",
+            ("seconds", (int)idleTimeout.TotalSeconds));
     }
 
     public static async Task DownloadInstallerAsync(
@@ -201,6 +253,34 @@ public static class UpdateChecker
         if (string.IsNullOrWhiteSpace(info.DownloadUrl))
             throw new UserMessageException("update.no_installer");
 
+        // REL-27: retry transient breaks with a backoff instead of failing
+        // the whole update on one dropped connection. No Range-resume: every
+        // attempt restarts the ".part" file (documented behaviour).
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await DownloadInstallerOnceAsync(info, destinationPath, progress, token);
+                return;
+            }
+            catch (Exception ex) when (
+                attempt < DownloadAttempts &&
+                !token.IsCancellationRequested &&
+                IsTransientDownloadFailure(ex))
+            {
+                LogService.Warning(
+                    $"Installer download attempt {attempt}/{DownloadAttempts} failed: {ex.Message}");
+                await Task.Delay(TimeSpan.FromSeconds(2 * attempt), token);
+            }
+        }
+    }
+
+    private static async Task DownloadInstallerOnceAsync(
+        UpdateInfo info,
+        string destinationPath,
+        IProgress<double>? progress,
+        CancellationToken token)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
         var partPath = destinationPath + ".part";
         try
@@ -216,9 +296,12 @@ public static class UpdateChecker
                              256 * 1024, FileOptions.Asynchronous))
             {
                 var buffer = new byte[256 * 1024];
-                int read;
-                while ((read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), token)) > 0)
+                while (true)
                 {
+                    var read = await ReadWithIdleTimeoutAsync(
+                        input, buffer.AsMemory(), DownloadIdleTimeout, token);
+                    if (read <= 0) break;
+
                     await output.WriteAsync(buffer.AsMemory(0, read), token);
                     done += read;
                     if (total > 0) progress?.Report(done * 100.0 / total);

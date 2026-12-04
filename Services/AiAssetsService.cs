@@ -477,15 +477,44 @@ public static class AiAssetsService
     /// </param>
     /// <returns>How many files were removed in total.</returns>
     internal static int PreparePinnedInstall(bool includeStyleAnalysis, out int realRemoved)
+        => PreparePinnedInstall(includeStyleAnalysis, out realRemoved, out _, out _);
+
+    /// <summary>
+    /// SEC-09: additionally drops corrupt *archives* (runtime, models and —
+    /// inside the style scope — the style analyzer zip). A damaged archive
+    /// makes deep Verify fail forever even when every extracted file is
+    /// intact, so it is tracked in its own counters: a broken zip must
+    /// trigger its own re-download, and a style problem must never start the
+    /// runtime download (SEC-08) or vice versa.
+    /// </summary>
+    /// <param name="runtimeArchiveRemoved">Corrupt runtime/models zips removed.</param>
+    /// <param name="styleArchiveRemoved">Corrupt style-analyzer zip removed (0 without style scope).</param>
+    internal static int PreparePinnedInstall(
+        bool includeStyleAnalysis,
+        out int realRemoved,
+        out int runtimeArchiveRemoved,
+        out int styleArchiveRemoved)
     {
         realRemoved = 0;
+        runtimeArchiveRemoved = 0;
+        styleArchiveRemoved = 0;
+
         realRemoved += DropIfCorrupt(RealEsrganExe);
         foreach (var name in RequiredModelFiles)
             realRemoved += DropIfCorrupt(Path.Combine(RealEsrganDir, "models", name));
 
-        var removed = realRemoved;
+        // SEC-09: the archives are pinned too — a hash mismatch means the zip
+        // on disk is damaged and must be fetched again.
+        runtimeArchiveRemoved += DropIfCorrupt(Path.Combine(RealEsrganDir, RuntimeAsset));
+        runtimeArchiveRemoved += DropIfCorrupt(Path.Combine(RealEsrganDir, ModelsAsset));
+
+        var removed = realRemoved + runtimeArchiveRemoved;
         if (includeStyleAnalysis)
+        {
             removed += DropIfCorrupt(StyleAnalyzerExe);
+            styleArchiveRemoved = DropIfCorrupt(Path.Combine(StyleAnalyzerDir, StyleAnalyzerAsset));
+            removed += styleArchiveRemoved;
+        }
         return removed;
     }
 
@@ -505,7 +534,9 @@ public static class AiAssetsService
         }
         catch (Exception ex)
         {
-            throw new UserMessageException("assets.error.clip_incomplete",
+            // LOC-09: this helper serves exe/models/archives too — the CLIP
+            // wording was wrong for them.
+            throw new UserMessageException("assets.error.asset_locked",
                 new IOException($"Cannot delete the corrupt file {path}", ex),
                 ("name", name));
         }
@@ -529,13 +560,18 @@ public static class AiAssetsService
         // SEC-08: scope matters — with style analysis off the style analyzer
         // is not touched at all, and a style-only repair must not trigger the
         // ~120 MB runtime re-download.
-        repaired += PreparePinnedInstall(includeStyleAnalysis, out var realRemoved);
-        if (realRemoved > 0 || !IsRealEsrganAvailable())
+        // SEC-09: corrupt archives are counted separately — a damaged zip is
+        // re-fetched even when the extracted files are fine (deep Verify
+        // would stay red forever), and a broken style zip never starts the
+        // runtime download.
+        repaired += PreparePinnedInstall(includeStyleAnalysis, out var realRemoved,
+            out var runtimeArchiveRemoved, out var styleArchiveRemoved);
+        if (realRemoved > 0 || runtimeArchiveRemoved > 0 || !IsRealEsrganAvailable())
             await DownloadRealEsrganAsync(progress, token);
 
         if (includeStyleAnalysis)
         {
-            if (!IsStyleAnalyzerAvailable())
+            if (!IsStyleAnalyzerAvailable() || styleArchiveRemoved > 0)
                 await DownloadStyleAnalyzerAsync(progress, token);
             // SEC-06: a size check cannot see a corrupt-but-full-length file;
             // a download must re-hash so a damaged CLIP actually gets repaired.
@@ -552,8 +588,11 @@ public static class AiAssetsService
         var runtimeArchive = Path.Combine(RealEsrganDir, RuntimeAsset);
         var modelsArchive = Path.Combine(RealEsrganDir, ModelsAsset);
 
-        await DownloadFileAsync(RuntimeUrl, runtimeArchive, "realesrgan", progress, token);
-        await DownloadFileAsync(ModelsUrl, modelsArchive, "realesrgan", progress, token);
+        // SEC-09: fetch only the archives that are actually missing or
+        // damaged — a repair that only replaced the exe must not pull the
+        // whole bundle again.
+        await DownloadArchiveIfBrokenAsync(RuntimeUrl, runtimeArchive, RuntimeAsset, "realesrgan", progress, token);
+        await DownloadArchiveIfBrokenAsync(ModelsUrl, modelsArchive, ModelsAsset, "realesrgan", progress, token);
         AssetIntegrity.EnsureVerified(runtimeArchive, RuntimeAsset);
         AssetIntegrity.EnsureVerified(modelsArchive, ModelsAsset);
         VerifyZipArchive(runtimeArchive);
@@ -695,7 +734,9 @@ public static class AiAssetsService
     {
         Directory.CreateDirectory(StyleAnalyzerDir);
         var archive = Path.Combine(StyleAnalyzerDir, StyleAnalyzerAsset);
-        await DownloadFileAsync(StyleAnalyzerUrl, archive, "style", progress, token);
+        // SEC-09: an intact archive is kept; only a missing/broken one is
+        // fetched again.
+        await DownloadArchiveIfBrokenAsync(StyleAnalyzerUrl, archive, StyleAnalyzerAsset, "style", progress, token);
         AssetIntegrity.EnsureVerified(archive, StyleAnalyzerAsset);
         VerifyZipArchive(archive);
 
@@ -722,7 +763,104 @@ public static class AiAssetsService
         }
     }
 
+    /// <summary>
+    /// Seconds without a single byte before a download is declared stalled
+    /// (REL-21). <see cref="HttpClient.Timeout"/> only covers the response
+    /// headers, so a connection dying "half way" without RST would otherwise
+    /// leave the progress at 99% forever. Mutable for tests.
+    /// </summary>
+    internal static TimeSpan DownloadIdleTimeout = TimeSpan.FromSeconds(120);
+
+    /// <summary>
+    /// Failures worth retrying (REL-27). A transient break restarts the
+    /// download up to <see cref="DownloadAttempts"/> times with a backoff.
+    /// HTTP Range-resume is deliberately NOT implemented — each attempt
+    /// starts the ".part" file from scratch (documented behaviour).
+    /// </summary>
+    private static bool IsTransientDownloadFailure(Exception ex) => ex switch
+    {
+        UserMessageException user => user.Key is
+            "assets.error.download_stalled" or
+            "assets.error.download_incomplete" or
+            "assets.error.download_empty",
+        HttpRequestException => true,
+        IOException => true,
+        TimeoutException => true,
+        _ => false,
+    };
+
+    internal const int DownloadAttempts = 3;
+
+    /// <summary>Downloads a pinned archive only when it is missing or fails its hash (SEC-09).</summary>
+    private static async Task DownloadArchiveIfBrokenAsync(
+        string url, string path, string name, string stage,
+        IProgress<AssetProgress>? progress, CancellationToken token)
+    {
+        if (File.Exists(path) && AssetIntegrity.Verify(path, name, out _, out _))
+        {
+            LogService.Info($"Asset archive {name} is intact; download skipped");
+            return;
+        }
+
+        await DownloadFileAsync(url, path, stage, progress, token);
+    }
+
+    /// <summary>
+    /// Reliably reads from a network stream: races every read against
+    /// <see cref="DownloadIdleTimeout"/> so a silent peer cannot hang the
+    /// download forever (REL-21).
+    /// </summary>
+    private static async Task<int> ReadWithIdleTimeoutAsync(
+        Stream stream, Memory<byte> buffer, TimeSpan idleTimeout, CancellationToken token)
+    {
+        var readTask = stream.ReadAsync(buffer, token).AsTask();
+        var winner = await Task.WhenAny(readTask, Task.Delay(idleTimeout, token));
+        if (winner == readTask) return await readTask;
+
+        token.ThrowIfCancellationRequested();
+
+        // The timeout fired: abandon the read (disposing the response below
+        // completes it) but observe its eventual fault so it can never turn
+        // into an unobserved task exception.
+        _ = readTask.ContinueWith(
+            t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        throw new UserMessageException("assets.error.download_stalled",
+            ("seconds", (int)idleTimeout.TotalSeconds));
+    }
+
     private static async Task DownloadFileAsync(
+        string url,
+        string targetPath,
+        string stage,
+        IProgress<AssetProgress>? progress,
+        CancellationToken token)
+    {
+        // REL-27: transient breaks (reset connection, 5xx mid-body, a stalled
+        // peer) retry a few times instead of failing the whole repair.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await DownloadFileOnceAsync(url, targetPath, stage, progress, token);
+                return;
+            }
+            catch (Exception ex) when (
+                attempt < DownloadAttempts &&
+                !token.IsCancellationRequested &&
+                IsTransientDownloadFailure(ex))
+            {
+                LogService.Warning(
+                    $"Download attempt {attempt}/{DownloadAttempts} failed for {url}: {ex.Message}");
+                await Task.Delay(TimeSpan.FromSeconds(2 * attempt), token);
+            }
+        }
+    }
+
+    private static async Task DownloadFileOnceAsync(
         string url,
         string targetPath,
         string stage,
@@ -743,9 +881,12 @@ public static class AiAssetsService
                              256 * 1024, FileOptions.Asynchronous))
             {
                 var buffer = new byte[256 * 1024];
-                int read;
-                while ((read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), token)) > 0)
+                while (true)
                 {
+                    var read = await ReadWithIdleTimeoutAsync(
+                        input, buffer.AsMemory(), DownloadIdleTimeout, token);
+                    if (read <= 0) break;
+
                     await output.WriteAsync(buffer.AsMemory(0, read), token);
                     done += read;
                     progress?.Report(new AssetProgress(done, total, stage));
@@ -777,8 +918,11 @@ public static class AiAssetsService
             using var archive = ZipFile.OpenRead(path);
             foreach (var entry in archive.Entries)
             {
-                // Touch the entry stream to force CRC validation of the central data.
+                // SEC-11: actually *read* the entry to the end — .NET checks
+                // the CRC only when the stream is fully consumed, so merely
+                // opening it (the old code) never detected a damaged payload.
                 using var stream = entry.Open();
+                stream.CopyTo(Stream.Null);
             }
         }
         catch (InvalidDataException ex)
