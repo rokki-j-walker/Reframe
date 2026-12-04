@@ -1,5 +1,9 @@
 #define MyAppName "WallLift"
-#define MyAppVersion "0.3.0"
+; BLD-17: the release version must follow the csproj — CI passes it with
+; /DMyAppVersion=<version>; the literal below is only a local fallback.
+#ifndef MyAppVersion
+  #define MyAppVersion "0.3.0"
+#endif
 #define MyAppPublisher "WallLift"
 #define MyAppExeName "WallLift.exe"
 

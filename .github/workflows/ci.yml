@@ -78,8 +78,18 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
+          # BLD-17: the installer version follows the csproj (the release
+          # source of truth) instead of the hardcoded literal in WallLift.iss.
+          [xml]$csproj = Get-Content WallLift.csproj
+          $version = @($csproj.Project.PropertyGroup.Version) |
+            Where-Object { $_ } | Select-Object -First 1
+          if (-not $version) { throw "Version not found in WallLift.csproj" }
+          Write-Host "Installer version: $version"
           Push-Location installer
-          try { & "${{ steps.inno.outputs.path }}" WallLift.iss }
+          try {
+            & "${{ steps.inno.outputs.path }}" /DMyAppVersion=$version WallLift.iss
+            if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          }
           finally { Pop-Location }
 
       - name: Sign installer (optional)

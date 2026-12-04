@@ -231,44 +231,57 @@ public partial class AiSettingsPanel : UserControl
     private async void Download_Click(object sender, RoutedEventArgs e)
     {
         var includeStyle = AutoStyleCheck.IsChecked == true;
+
         // SEC-07: Download performs the deep check, so a size-valid but
         // corrupted exe/model is detected here instead of being reported as
         // "already present" (the repair itself happens in DownloadMissingAsync).
-        var needReal = !AiAssetsService.IsRealEsrganAvailable(deep: true);
-        // SEC-06/SEC-07: Download re-hashes CLIP and the style analyzer so a
-        // corrupt-but-full file is repaired rather than skipped.
-        var needStyle = includeStyle && (!AiAssetsService.IsStyleAnalyzerAvailable(deep: true) ||
-                                         !AiAssetsService.IsClipModelAvailable(deep: true));
-
-        if (!needReal && !needStyle)
-        {
-            ShowInfo("ai.nothing_to_download");
-            return;
-        }
-
-        var size = (needReal ? 120_000_000L : 0) + (needStyle ? 200_000_000L + AiAssetsService.ClipDownloadSize : 0);
-        var text = LocalizationService.T("ai.download_confirm", ("size", FormatSize(size)));
-        var title = LocalizationService.T("assets.ai_components.title");
-        var answer = AppDialog.Show(OwnerWindow, text, title, MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-        if (answer != MessageBoxResult.Yes) return;
-
-        _downloadCts = new CancellationTokenSource();
+        // PERF-10: those deep checks hash hundreds of MB — run them off the
+        // UI thread with the buttons disabled (same pattern as Verify_Click).
         SetBusy(true);
         DownloadPanel.Visibility = Visibility.Visible;
         DownloadProgressBar.Value = 0;
-        DownloadStatusText.Text = LocalizationService.T("assets.download.starting");
-
-        var progress = new Progress<AssetProgress>(p =>
-        {
-            if (_closed) return;
-            var percent = p.Total > 0 ? (int)Math.Clamp(p.Done * 100 / p.Total, 0, 100) : 0;
-            DownloadProgressBar.Value = percent;
-            DownloadStatusText.Text = LocalizationService.T("ai.downloading", ("percent", percent));
-        });
+        DownloadStatusText.Text = LocalizationService.T("ai.verifying");
 
         try
         {
+            var (needReal, needStyle) = await Task.Run(() =>
+            {
+                var real = !AiAssetsService.IsRealEsrganAvailable(deep: true);
+                // SEC-06/SEC-07: Download re-hashes CLIP and the style
+                // analyzer so a corrupt-but-full file is repaired rather
+                // than skipped.
+                var style = includeStyle &&
+                            (!AiAssetsService.IsStyleAnalyzerAvailable(deep: true) ||
+                             !AiAssetsService.IsClipModelAvailable(deep: true));
+                return (real, style);
+            });
+            if (_closed) return;
+
+            if (!needReal && !needStyle)
+            {
+                ShowInfo("ai.nothing_to_download");
+                return;
+            }
+
+            var size = (needReal ? 120_000_000L : 0) + (needStyle ? 200_000_000L + AiAssetsService.ClipDownloadSize : 0);
+            var text = LocalizationService.T("ai.download_confirm", ("size", FormatSize(size)));
+            var title = LocalizationService.T("assets.ai_components.title");
+            var answer = AppDialog.Show(OwnerWindow, text, title, MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes || _closed) return;
+
+            _downloadCts = new CancellationTokenSource();
+            DownloadProgressBar.Value = 0;
+            DownloadStatusText.Text = LocalizationService.T("assets.download.starting");
+
+            var progress = new Progress<AssetProgress>(p =>
+            {
+                if (_closed) return;
+                var percent = p.Total > 0 ? (int)Math.Clamp(p.Done * 100 / p.Total, 0, 100) : 0;
+                DownloadProgressBar.Value = percent;
+                DownloadStatusText.Text = LocalizationService.T("ai.downloading", ("percent", percent));
+            });
+
             var repaired = await AiAssetsService.DownloadMissingAsync(includeStyle, progress, _downloadCts.Token);
             if (_closed) return;
             ExePathBox.Text = AiAssetsService.RealEsrganExe;

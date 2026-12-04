@@ -45,9 +45,10 @@
     <None Update="lang\*.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
-    <None Update="Themes\*.xaml">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
+    <!-- BLD-18: no Themes\*.xaml entry here on purpose — with UseWPF=true
+         .xaml files compile into Page/BAML (WallLift.g.resources), so a
+         CopyToOutputDirectory for them would never fire and would only
+         mislead anyone adding an integrity check on loose theme files. -->
   </ItemGroup>
 
   <Target Name="RemovePublishPdbs" AfterTargets="Publish">
