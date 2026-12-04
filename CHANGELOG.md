@@ -59,7 +59,7 @@ All notable changes to WallLift are documented here.
 - AI process deadlock/cancel; EXIF/TIFF output; partial files.
 - Progress lists/current file/errors; close/cancel behavior.
 - Console window when launching the GUI app (use `.exe`/shortcut; `dotnet run` remains a console host).
-- Sprint 10 (audit 2026-12-04, closed 2026-12-05, commits `3621d1f…5bbdb9b`):
+- Sprint 10 (audit 2026-12-04, closed 2026-12-05, commits from `3621d1f`):
   - AI/StyleAnalyzer timeout is now an error, not a user cancel: a hung upscaler falls back to a standard resize instead of silently losing the file (`AI-04`); a failed save never deletes a pre-existing destination file (`FUN-22`); the output path can never equal the source (`FUN-25`).
   - Target-size pixel budget: absurd `min_width` or "long" images fail with a localized `too_large` before any allocation (`FUN-23`); the input MaxPixels guard fails closed (`REL-19`).
   - Start is re-entrancy-proof — a double click / second Ctrl+Enter can no longer open two progress windows (`FUN-24`); a failed settings write at start shows the localized save warning (`REG-07`).
