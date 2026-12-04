@@ -384,9 +384,14 @@ public partial class MainWindow : Window
 
     private void RefreshFilesCount()
     {
+        // LOC-10/FUN-06: real Russian pluralization (1 файл / 2 файла /
+        // 5 файлов) instead of one count-neutral string.
         SelectedFilesCount.Text = _selectedFiles.Count == 0
             ? LocalizationService.T("settings.folder.no_files")
-            : LocalizationService.T("settings.folder.selected_files_count", ("count", _selectedFiles.Count));
+            : LocalizationService.Plural(_selectedFiles.Count,
+                "settings.folder.files_one",
+                "settings.folder.files_few",
+                "settings.folder.files_many");
     }
 
     private void BrowseFolder_Click(object sender, RoutedEventArgs e)

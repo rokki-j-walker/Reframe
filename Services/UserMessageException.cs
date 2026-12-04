@@ -84,15 +84,9 @@ public static class ErrorLocalizer
         };
 
     /// <summary>
-    /// Like <see cref="Describe"/> but keeps the original message as a
-    /// fallback, for logs where detail matters.
-    /// </summary>
-    public static string MessageOrKey(Exception ex)
-        => ex is UserMessageException user ? user.LocalizedMessage : ex.Message;
-
-    /// <summary>
     /// Localized one-line summary for UI lists (LOC-02). The raw English
     /// text never becomes the summary — it goes to the tooltip/log instead.
+    /// (LOC-10: the former MessageOrKey helper was dead code and is gone.)
     /// </summary>
     public static string Summary(Exception ex, string fallbackKey = "common.error_unexpected")
     {
