@@ -40,11 +40,17 @@ public sealed class LocalizationService : INotifyPropertyChanged
 
     public static string T(string key, params (string Key, object? Value)[] args)
     {
-        var text = Instance._messages.TryGetValue(key, out var value)
-            ? value
-            : BuiltInFallback.TryGetValue(key, out var fallback)
-                ? fallback
-                : key;
+        // LOC-07: workers (ErrorLocalizer) read while the UI may be swapping
+        // the pack — the dictionary is guarded by one lock everywhere.
+        string text;
+        lock (Instance)
+        {
+            text = Instance._messages.TryGetValue(key, out var value)
+                ? value
+                : BuiltInFallback.TryGetValue(key, out var fallback)
+                    ? fallback
+                    : key;
+        }
 
         foreach (var (name, replacement) in args)
             text = text.Replace("{" + name + "}", replacement?.ToString() ?? "", StringComparison.Ordinal);
@@ -75,11 +81,17 @@ public sealed class LocalizationService : INotifyPropertyChanged
             messages = ReadFile("en") ?? new Dictionary<string, string>(BuiltInFallback);
         }
 
-        Instance._messages.Clear();
-        foreach (var (key, value) in messages)
-            Instance._messages[key] = value;
+        // LOC-07: swap the pack under the same lock T()/IsKnownMessage use —
+        // a language switch during processing must not race the workers.
+        lock (Instance)
+        {
+            Instance._messages.Clear();
+            foreach (var (key, value) in messages)
+                Instance._messages[key] = value;
 
-        Instance.CurrentLanguage = code;
+            Instance.CurrentLanguage = code;
+        }
+
         Instance.PropertyChanged?.Invoke(Instance, new PropertyChangedEventArgs("Item[]"));
         Instance.PropertyChanged?.Invoke(Instance, new PropertyChangedEventArgs(nameof(CurrentLanguage)));
         Instance.LanguageChanged?.Invoke();

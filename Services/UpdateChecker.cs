@@ -440,6 +440,16 @@ public static class UpdateChecker
 
     private static readonly string[] PublisherAttributes = { "CN", "O" };
 
+    /// <summary>
+    /// SEC-14: SHA1 thumbprint of the expected *signing certificate*. Empty
+    /// until the WallLift certificate exists — once the CI secrets provide
+    /// one, fill it here so a foreign certificate whose subject happens to
+    /// read <c>CN=WallLift</c> (another company/jurisdiction) is rejected;
+    /// the subject comparison then only remains a secondary check.
+    /// Mutable so tests can exercise both paths.
+    /// </summary>
+    internal static string? ExpectedPublisherThumbprint;
+
     public static bool IsTrustedPublisher(string subject)
     {
         if (string.IsNullOrWhiteSpace(subject)) return false;
@@ -504,8 +514,13 @@ public static class UpdateChecker
     /// A downloaded update is launchable only when the SHA256 matched a
     /// pinned value AND the Authenticode signature names our publisher.
     /// </summary>
+    /// <param name="actualThumbprint">
+    /// SEC-14: signer certificate thumbprint — checked against
+    /// <see cref="ExpectedPublisherThumbprint"/> when a pin is configured.
+    /// </param>
     public static (bool Ok, string Key) ValidateInstaller(
-        string? expectedSha256, string actualSha256, bool signatureOk, string signatureSubject)
+        string? expectedSha256, string actualSha256, bool signatureOk, string signatureSubject,
+        string? actualThumbprint = null)
     {
         if (string.IsNullOrWhiteSpace(expectedSha256))
             return (false, "update.reject.no_hash");
@@ -515,6 +530,17 @@ public static class UpdateChecker
             return (false, "update.reject.unsigned");
         if (!IsTrustedPublisher(signatureSubject))
             return (false, "update.reject.publisher");
+
+        // SEC-14: when a certificate is pinned, a matching subject alone is
+        // not enough — the exact certificate must be the expected one.
+        var pinned = ExpectedPublisherThumbprint;
+        if (!string.IsNullOrWhiteSpace(pinned))
+        {
+            if (string.IsNullOrWhiteSpace(actualThumbprint) ||
+                !string.Equals(actualThumbprint.Trim(), pinned.Trim(), StringComparison.OrdinalIgnoreCase))
+                return (false, "update.reject.thumbprint");
+        }
+
         return (true, "");
     }
 

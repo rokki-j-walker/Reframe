@@ -19,7 +19,16 @@ public static class AuthenticodeService
     /// The signature is valid but the revocation server could not be reached;
     /// the caller must surface this as an explicit warning (SEC-05).
     /// </param>
-    public sealed record AuthenticodeResult(bool Ok, string Subject, string Error, bool RevocationOffline = false);
+    /// <param name="RevocationNotConfigured">
+    /// SEC-13: the certificate carries no revocation endpoints at all
+    /// (CRYPT_E_NO_REVOCATION_CHECK) — revocation can never be evaluated for
+    /// it. Distinct from a temporary outage so the policy is visible.
+    /// </param>
+    /// <param name="Thumbprint">SHA1 thumbprint of the signer certificate (SEC-14).</param>
+    public sealed record AuthenticodeResult(
+        bool Ok, string Subject, string Error,
+        bool RevocationOffline = false, bool RevocationNotConfigured = false,
+        string Thumbprint = "");
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct WintrustFileInfo
@@ -85,29 +94,52 @@ public static class AuthenticodeService
             WinVerifyTrust(IntPtr.Zero, GenericVerifyV2, dataPtr);
 
             var subject = "";
+            var thumbprint = "";
             try
             {
                 using var certificate = X509Certificate.CreateFromSignedFile(path);
                 subject = certificate.Subject;
+                // SEC-14: the thumbprint lets the caller pin the exact
+                // certificate instead of trusting the subject string alone.
+                thumbprint = certificate.GetCertHashString();
             }
             catch { }
 
             if (result == 0)
-                return new AuthenticodeResult(true, subject, "");
+                return new AuthenticodeResult(true, subject, "", Thumbprint: thumbprint);
 
             // SEC-05: an unreachable revocation endpoint is not proof of
             // forgery — accept it with an explicit warning. A revoked
             // certificate (CRYPT_E_REVOKED) still fails hard.
-            if (result is CryptENoRevocationCheck or CryptERevocationOffline)
+            if (result == CryptERevocationOffline)
             {
                 LogService.Warning(
                     $"Authenticode: revocation status unavailable for {path} (0x{result:X8}); " +
                     "accepting the signature with a warning.");
                 return new AuthenticodeResult(true, subject,
-                    $"Revocation status unavailable (0x{result:X8}).", RevocationOffline: true);
+                    $"Revocation status unavailable (0x{result:X8}).",
+                    RevocationOffline: true, Thumbprint: thumbprint);
             }
 
-            return new AuthenticodeResult(false, subject, $"WinVerifyTrust returned 0x{result:X8}.");
+            // SEC-13: 0x80092010 is not "temporarily offline" — the
+            // certificate has no CRL/AIA at all, so the status can never be
+            // checked. Explicit policy: accept with its *own* warning instead
+            // of silently reusing the offline one (rejecting would block
+            // updates permanently for certificates without revocation
+            // endpoints); the UI shows a separate message for it.
+            if (result == CryptENoRevocationCheck)
+            {
+                LogService.Warning(
+                    $"Authenticode: certificate has no revocation information for {path} (0x{result:X8}); " +
+                    "SEC-13 policy: accepted with a dedicated warning because revocation " +
+                    "can never be evaluated for this certificate.");
+                return new AuthenticodeResult(true, subject,
+                    $"Certificate carries no revocation information (0x{result:X8}).",
+                    RevocationNotConfigured: true, Thumbprint: thumbprint);
+            }
+
+            return new AuthenticodeResult(false, subject,
+                $"WinVerifyTrust returned 0x{result:X8}.");
         }
         catch (Exception ex)
         {

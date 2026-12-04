@@ -76,6 +76,10 @@ public partial class App : System.Windows.Application
         LocalizationService.Load(_settings.Language);
         ThemeManager.Apply(_settings.AppearanceMode);
 
+        // PERF-12: warm the GPU list (WMI) off the UI thread so the first
+        // open of the AI settings never blocks on it.
+        GpuService.Prefetch();
+
         if (firstLaunch)
         {
             var dialog = new FirstLaunchWindow();

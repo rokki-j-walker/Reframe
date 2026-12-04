@@ -16,7 +16,9 @@ public partial class UpdateWindow : Window
     private bool _signatureOk = true;
     private string _signatureSubject = "";
     private string _signatureError = "";
+    private string _signatureThumbprint = "";
     private bool _revocationOffline;
+    private bool _revocationNotConfigured;
     private bool _downloading;
 
     public UpdateWindow()
@@ -120,9 +122,12 @@ public partial class UpdateWindow : Window
             _signatureSubject = signature.Subject;
             _signatureError = signature.Error;
             _revocationOffline = signature.RevocationOffline;
+            _revocationNotConfigured = signature.RevocationNotConfigured;
+            _signatureThumbprint = signature.Thumbprint;
 
             var verdict = UpdateChecker.ValidateInstaller(
-                _update.ExpectedSha256, _downloadedHash, _signatureOk, _signatureSubject);
+                _update.ExpectedSha256, _downloadedHash, _signatureOk, _signatureSubject,
+                _signatureThumbprint);
 
             if (!verdict.Ok)
             {
@@ -153,6 +158,13 @@ public partial class UpdateWindow : Window
                 ErrorText.Text += "\n" + LocalizationService.T("update.revocation_offline");
                 ErrorText.ToolTip = _signatureError;
             }
+            if (_revocationNotConfigured)
+            {
+                // SEC-13: a certificate without revocation endpoints gets its
+                // own explicit notice instead of the "offline" wording.
+                ErrorText.Text += "\n" + LocalizationService.T("update.revocation_not_configured");
+                ErrorText.ToolTip = _signatureError;
+            }
 
             LaunchButton.Visibility = Visibility.Visible;
             DownloadButton.Visibility = Visibility.Collapsed;
@@ -181,6 +193,37 @@ public partial class UpdateWindow : Window
         // _installerPath is only set after ValidateInstaller passed, so the
         // hash and publisher are already verified (SEC-02).
         if (_installerPath is null || !File.Exists(_installerPath)) return;
+
+        // SEC-10: the file sat in %TEMP% between download and launch, where
+        // other local processes can write too — re-hash and re-validate so a
+        // swap after the original check is detected.
+        try
+        {
+            var current = UpdateChecker.ComputeSha256(_installerPath);
+            var recheck = UpdateChecker.ValidateInstaller(
+                _update?.ExpectedSha256, current, _signatureOk, _signatureSubject,
+                _signatureThumbprint);
+            if (!recheck.Ok)
+            {
+                LogService.Warning(
+                    $"Update installer failed re-validation before launch: {recheck.Key}");
+                try { File.Delete(_installerPath); } catch { }
+                _installerPath = null;
+                StatusText.Text = LocalizationService.T("update.rejected");
+                ErrorText.Text = LocalizationService.T(recheck.Key);
+                LaunchButton.Visibility = Visibility.Collapsed;
+                DownloadButton.Visibility = Visibility.Visible;
+                DownloadButton.IsEnabled = true;
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to re-validate the installer before launch", ex);
+            ErrorText.Text = ErrorLocalizer.Describe(ex);
+            ErrorText.ToolTip = ErrorLocalizer.TechnicalDetails(ex);
+            return;
+        }
 
         var answer = AppDialog.Show(this,
             LocalizationService.T("update.launch_confirm"),
