@@ -14,12 +14,19 @@ namespace WallLift.Tests;
 /// single-instance listener — the connection times out and the next
 /// activation is still served.
 /// </summary>
+[Collection(SingleInstanceCollection.Name)]
 public class SingleInstanceTimeoutTests
 {
     [Fact]
     public async Task StalledClientDoesNotBlockTheNextActivation()
     {
-        var original = SingleInstanceService.ReadTimeout;
+        // TST-09: never touch the production pipe (a running WallLift or a
+        // second test run would steal the connection) and keep the mutated
+        // ReadTimeout inside this non-parallel collection.
+        var originalTimeout = SingleInstanceService.ReadTimeout;
+        var originalPipe = SingleInstanceService.PipeNameOverride;
+        SingleInstanceService.PipeNameOverride =
+            "WallLift.Tests.Stalled." + Guid.NewGuid().ToString("N");
         SingleInstanceService.ReadTimeout = TimeSpan.FromMilliseconds(500);
         try
         {
@@ -56,7 +63,8 @@ public class SingleInstanceTimeoutTests
         }
         finally
         {
-            SingleInstanceService.ReadTimeout = original;
+            SingleInstanceService.ReadTimeout = originalTimeout;
+            SingleInstanceService.PipeNameOverride = originalPipe;
         }
     }
 }

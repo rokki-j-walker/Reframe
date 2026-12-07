@@ -36,8 +36,16 @@ jobs:
       - name: Build
         run: dotnet build WallLift.csproj -c Release --no-restore
 
-      - name: Test
-        run: dotnet test WallLift.Tests\WallLift.Tests.csproj -c Release
+      - name: Test + coverage gate
+        # TST-07: tests and the per-class coverage thresholds run as one step
+        # so they cannot drift apart. coverlet is unusable here (see
+        # tests/coverage-check.ps1), so Microsoft's dotnet-coverage is used.
+        shell: pwsh
+        run: |
+          dotnet tool install --global dotnet-coverage --version 18.12.0
+          $tool = Join-Path $env:USERPROFILE ".dotnet\tools\dotnet-coverage.exe"
+          & pwsh -File tests/coverage-check.ps1 -Configuration Release -ToolPath $tool
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publish
         # BLD-20: no `--no-restore` here. The implicit restore of the Test

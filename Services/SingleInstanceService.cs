@@ -9,7 +9,17 @@ namespace WallLift.Services;
 public static class SingleInstanceService
 {
     public const string MutexName = "WallLift.SingleInstance.7D2F1B7C";
-    internal const string PipeName = "WallLift.Activate.7D2F1B7C";
+    internal const string DefaultPipeName = "WallLift.Activate.7D2F1B7C";
+
+    /// <summary>
+    /// TST-09: tests must never listen on — or connect to — the production
+    /// pipe name: a running WallLift would steal the connection and two
+    /// parallel test runs would collide with it. Empty means "production".
+    /// </summary>
+    internal static string PipeNameOverride { get; set; } = "";
+
+    internal static string PipeName =>
+        PipeNameOverride.Length > 0 ? PipeNameOverride : DefaultPipeName;
 
     /// <summary>
     /// REL-15: a client that connects and then says nothing must not block the

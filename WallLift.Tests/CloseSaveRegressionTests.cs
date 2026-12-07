@@ -95,6 +95,34 @@ public class CloseSaveRegressionTests
             // Processing keys must NOT be written when saveProcessing=false.
             Assert.False(root.ContainsKey("jpeg_quality"));
             Assert.False(root.ContainsKey("min_width"));
+            // TST-05/REG-04: the opt-out itself is a program preference and
+            // must be persisted even when processing keys are skipped —
+            // otherwise "Save last settings" = false never survives a restart.
+            Assert.True(root.ContainsKey("save_settings"),
+                "REG-04: save_settings must always be written");
+            Assert.False(root["save_settings"]!.GetValue<bool>());
+        }
+        finally
+        {
+            TryDelete(file);
+        }
+    }
+
+    [Fact]
+    public void SaveSettingsOptInIsPersistedToo()
+    {
+        // TST-05: mirror case — the flag must not be written only as false,
+        // and a regression that drops the line fails both directions.
+        var file = WriteTempSettings("{}");
+        try
+        {
+            var s = new WallLift.Models.AppSettings { Language = "en", SaveSettings = true };
+            SettingsStorage.SaveSettings(s, saveProcessing: false);
+
+            var root = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+            Assert.True(root.ContainsKey("save_settings"),
+                "REG-04: save_settings must always be written");
+            Assert.True(root["save_settings"]!.GetValue<bool>());
         }
         finally
         {

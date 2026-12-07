@@ -23,6 +23,22 @@ public static class GpuService
     private static List<GpuOption>? _cache;
 
     /// <summary>
+    /// TST-07: test seam for the WMI query — <c>null</c> means "ask Windows".
+    /// It exists so the index contract (AI-05), the empty-result fallback and
+    /// the memoisation can be tested without a GPU or a WMI round-trip.
+    /// </summary>
+    internal static Func<IReadOnlyList<(string Name, long Ram)>>? EnumerationOverride;
+
+    /// <summary>TST-07: drops the memoised list so a test can re-enumerate.</summary>
+    internal static void ResetCache()
+    {
+        lock (CacheLock)
+        {
+            _cache = null;
+        }
+    }
+
+    /// <summary>
     /// AI-05: <see cref="GpuOption.Index"/> is what ImageProcessor passes to
     /// Real-ESRGAN as <c>-g</c>. The tool numbers its devices in *Vulkan*
     /// enumeration order; without a Vulkan runtime we cannot query that
@@ -44,24 +60,40 @@ public static class GpuService
             var names = new List<(string Name, long Ram)>();
             try
             {
-                using var searcher = new ManagementObjectSearcher(
-                    "SELECT Name, AdapterRAM FROM Win32_VideoController");
-                foreach (var item in searcher.Get())
+                if (EnumerationOverride is { } fixture)
                 {
-                    var name = item["Name"]?.ToString()?.Trim();
-                    if (string.IsNullOrWhiteSpace(name) ||
-                        names.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)))
-                        continue;
-
-                    long ram = 0;
-                    try
+                    // TST-07: same filtering rules as the WMI path, minus the
+                    // ManagementObject plumbing.
+                    foreach (var (rawName, ram) in fixture())
                     {
-                        var raw = item["AdapterRAM"];
-                        if (raw is not null && long.TryParse(raw.ToString(), out var parsed)) ram = parsed;
+                        var name = rawName?.Trim();
+                        if (string.IsNullOrWhiteSpace(name) ||
+                            names.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)))
+                            continue;
+                        names.Add((name, ram));
                     }
-                    catch { }
+                }
+                else
+                {
+                    using var searcher = new ManagementObjectSearcher(
+                        "SELECT Name, AdapterRAM FROM Win32_VideoController");
+                    foreach (var item in searcher.Get())
+                    {
+                        var name = item["Name"]?.ToString()?.Trim();
+                        if (string.IsNullOrWhiteSpace(name) ||
+                            names.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)))
+                            continue;
 
-                    names.Add((name, ram));
+                        long ram = 0;
+                        try
+                        {
+                            var raw = item["AdapterRAM"];
+                            if (raw is not null && long.TryParse(raw.ToString(), out var parsed)) ram = parsed;
+                        }
+                        catch { }
+
+                        names.Add((name, ram));
+                    }
                 }
             }
             catch (Exception ex)

@@ -22,3 +22,14 @@ public sealed class LocalizationCollection
 {
     public const string Name = "Localization";
 }
+
+/// <summary>
+/// TST-09: tests that mutate process-wide single-instance state (pipe name
+/// override, <c>ReadTimeout</c>) must not run alongside anything else — a
+/// concurrent suite could listen on, or connect to, the same pipe.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class SingleInstanceCollection
+{
+    public const string Name = "SingleInstance";
+}
