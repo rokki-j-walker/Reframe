@@ -21,9 +21,17 @@ jobs:
 
       - name: Restore
         # BLD-13: restore must know the publish RID — a plain restore leaves
-        // the assets file without net8.0-windows/win-x64 and the later
+        # the assets file without net8.0-windows/win-x64 and the later
         # `publish --no-restore` fails with NETSDK1047.
+        # BLD-19: this used to be `//` on the middle line, which is not a YAML
+        # comment — GitHub rejected the whole workflow and no job ever ran.
         run: dotnet restore WallLift.csproj -p:PublishProfile=win-x64
+
+      - name: Validate workflow
+        # The file itself is parsed by GitHub before anything runs, so this
+        # mainly guards sibling/renamed workflow files; WorkflowSyntaxTests
+        # covers this file offline on every `dotnet test`.
+        run: npx --yes js-yaml .github/workflows/ci.yml
 
       - name: Build
         run: dotnet build WallLift.csproj -c Release --no-restore
@@ -32,7 +40,12 @@ jobs:
         run: dotnet test WallLift.Tests\WallLift.Tests.csproj -c Release
 
       - name: Publish
-        run: dotnet publish WallLift.csproj -c Release -p:PublishProfile=win-x64 --no-restore
+        # BLD-20: no `--no-restore` here. The implicit restore of the Test
+        # step rewrites obj/project.assets.json without the win-x64 RID, so a
+        # restore-less publish failed with NETSDK1047 (reproduced locally).
+        # Publishing re-restores with -p:PublishProfile=win-x64, exactly like
+        # the installer job below.
+        run: dotnet publish WallLift.csproj -c Release -p:PublishProfile=win-x64
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
