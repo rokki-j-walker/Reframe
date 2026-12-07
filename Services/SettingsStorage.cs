@@ -26,37 +26,124 @@ public static class SettingsStorage
     private static readonly string[] LegacyKeys =
         { "theme_mode", "theme_id", "color_theme", "size_preset" };
 
+    /// <summary>
+    /// PERF-14: the resolved settings directory for one <c>APPDATA</c> value.
+    /// The getter used to run 2× <c>Directory.Exists</c> plus a possible
+    /// legacy <c>Directory.Move</c>/<c>File.Copy</c> and a
+    /// <c>Directory.CreateDirectory</c> on every access (~6 accesses per
+    /// save, 2 per log line), and the legacy migration ran outside
+    /// <c>Sync</c>, so it could race a concurrent read (REG-09). The disk
+    /// work now happens once per distinct APPDATA value, under <c>Sync</c>.
+    ///
+    /// The key IS the APPDATA value: TestProfileSandbox and the per-test
+    /// redirectors (CloseSaveRegressionTests, ClipRepairTests,
+    /// PinnedInstallRepairTests, VerifyAsyncAndCustomPathTests,
+    /// SettingsReadFailureTests) swap APPDATA at runtime, so the cache
+    /// invalidates itself the moment the value changes — a permanent cache
+    /// would break the sandbox isolation (TST-08).
+    /// </summary>
+    private sealed record ResolvedSettingsDir(string AppDataKey, string Dir);
+
+    private static volatile ResolvedSettingsDir? _resolvedDir;
+
+    /// <summary>
+    /// PERF-14 test counter: filesystem operations performed while resolving
+    /// <see cref="SettingsDir"/> (zero on a cache hit).
+    /// </summary>
+    internal static long SettingsDirDiskOps => Interlocked.Read(ref _settingsDirDiskOps);
+
+    private static long _settingsDirDiskOps;
+
     public static string SettingsDir
     {
         get
         {
-            var appdata = Environment.GetEnvironmentVariable("APPDATA");
-            var dir = string.IsNullOrEmpty(appdata)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".WallLift")
-                : Path.Combine(appdata, "WallLift");
-            var oldDir = string.IsNullOrEmpty(appdata)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ImageSizer")
-                : Path.Combine(appdata, "ImageSizer");
+            var appdata = Environment.GetEnvironmentVariable("APPDATA") ?? string.Empty;
 
-            // Migrate from the old application name once.
-            if (Directory.Exists(oldDir) && !Directory.Exists(dir))
+            // Fast path: same APPDATA → the directory is already resolved and
+            // created; no lock and no disk access (PERF-14).
+            var cached = _resolvedDir;
+            if (cached is not null && cached.AppDataKey == appdata)
+                return cached.Dir;
+
+            lock (Sync)
             {
-                try { Directory.Move(oldDir, dir); }
-                catch { }
+                cached = _resolvedDir;
+                if (cached is not null && cached.AppDataKey == appdata)
+                    return cached.Dir;
+
+                var dir = ResolveSettingsDir(appdata);
+                _resolvedDir = new ResolvedSettingsDir(appdata, dir);
+                return dir;
             }
-            else if (Directory.Exists(oldDir) && Directory.Exists(dir))
+        }
+    }
+
+    /// <summary>
+    /// PERF-14: the actual disk work of <see cref="SettingsDir"/> — the
+    /// legacy <c>ImageSizer</c> migration (once per resolved APPDATA value)
+    /// and directory creation.
+    /// </summary>
+    /// <remarks>Caller must hold <see cref="Sync"/>.</remarks>
+    private static string ResolveSettingsDir(string appdata)
+    {
+        var dir = string.IsNullOrEmpty(appdata)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".WallLift")
+            : Path.Combine(appdata, "WallLift");
+        var oldDir = string.IsNullOrEmpty(appdata)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ImageSizer")
+            : Path.Combine(appdata, "ImageSizer");
+
+        // PERF-14: migrate from the old application name exactly once per
+        // resolved APPDATA value (previously: on every access and outside
+        // Sync, racing concurrent reads).
+        if (CountedDirectoryExists(oldDir) && !CountedDirectoryExists(dir))
+        {
+            try
             {
-                var oldFile = Path.Combine(oldDir, "settings.json");
-                var newFile = Path.Combine(dir, "settings.json");
-                if (File.Exists(oldFile) && !File.Exists(newFile))
+                Interlocked.Increment(ref _settingsDirDiskOps);
+                Directory.Move(oldDir, dir);
+            }
+            catch
+            {
+                // Best effort: a failed legacy migration must not break
+                // resolution — and logging here would recurse into
+                // SettingsDir through LogService (no log on purpose).
+            }
+        }
+        else if (CountedDirectoryExists(oldDir) && CountedDirectoryExists(dir))
+        {
+            var oldFile = Path.Combine(oldDir, "settings.json");
+            var newFile = Path.Combine(dir, "settings.json");
+            if (CountedFileExists(oldFile) && !CountedFileExists(newFile))
+            {
+                try
                 {
-                    try { File.Copy(oldFile, newFile); } catch { }
+                    Interlocked.Increment(ref _settingsDirDiskOps);
+                    File.Copy(oldFile, newFile);
+                }
+                catch
+                {
+                    // Best effort, same rule as the move above.
                 }
             }
-
-            Directory.CreateDirectory(dir);
-            return dir;
         }
+
+        Interlocked.Increment(ref _settingsDirDiskOps);
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static bool CountedDirectoryExists(string path)
+    {
+        Interlocked.Increment(ref _settingsDirDiskOps);
+        return Directory.Exists(path);
+    }
+
+    private static bool CountedFileExists(string path)
+    {
+        Interlocked.Increment(ref _settingsDirDiskOps);
+        return File.Exists(path);
     }
 
     public static string SettingsFile => Path.Combine(SettingsDir, "settings.json");

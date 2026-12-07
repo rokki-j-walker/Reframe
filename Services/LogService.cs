@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text;
 
 namespace WallLift.Services;
 
@@ -17,6 +18,20 @@ public static class LogService
     /// <summary>Consecutive write failures, used by <see cref="SignalWriteFailure"/>.</summary>
     private static int _writeFailures;
 
+    /// <summary>
+    /// PERF-14: last resolved log directory that is known to exist, so a warm
+    /// log line does not call the disk creator on every write.
+    /// </summary>
+    private static string? _verifiedLogDir;
+
+    /// <summary>
+    /// PERF-14 test counter: calls to the disk creator
+    /// (<c>Directory.CreateDirectory</c>) made by the log writer.
+    /// </summary>
+    internal static long LogDirCreateOps => Interlocked.Read(ref _logDirCreateOps);
+
+    private static long _logDirCreateOps;
+
     public static string LogDir
     {
         get
@@ -30,7 +45,8 @@ public static class LogService
     {
         try
         {
-            Directory.CreateDirectory(LogDir);
+            // PERF-14: resolved once per path, not once per call.
+            EnsureLogDir(LogDir);
             // Keep the last 14 log files.
             var files = Directory.GetFiles(LogDir, "walllift-*.log");
             Array.Sort(files, StringComparer.OrdinalIgnoreCase);
@@ -50,8 +66,13 @@ public static class LogService
     {
         try
         {
-            Directory.CreateDirectory(LogDir);
-            var path = Path.Combine(LogDir, $"walllift-{DateTime.Now:yyyyMMdd}.log");
+            // PERF-14: resolve the directory once per line — SettingsDir is
+            // cached by APPDATA value, and the folder itself is only
+            // (re)created when the resolved path is new or the folder went
+            // missing meanwhile.
+            var dir = LogDir;
+            EnsureLogDir(dir);
+            var path = Path.Combine(dir, $"walllift-{DateTime.Now:yyyyMMdd}.log");
             var text = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{level}] {message}";
             if (exception is not null) text += Environment.NewLine + exception;
             text += Environment.NewLine;
@@ -62,7 +83,7 @@ public static class LogService
             lock (Sync)
             {
                 RotateIfTooLarge(path);
-                File.AppendAllText(path, text);
+                AppendLine(path, text);
                 _writeFailures = 0;
             }
         }
@@ -95,6 +116,36 @@ public static class LogService
         return text;
     }
 
+    /// <summary>
+    /// REL-34: appends one line through a <see cref="FileStream"/> that shares
+    /// read <b>and</b> write with other processes. <c>File.AppendAllText</c>
+    /// opens with <c>FileShare.Read</c>, so a second instance (installer,
+    /// parallel run) already holding the file got a sharing violation and the
+    /// line silently went to the fallback file instead of the main log. A
+    /// single write call keeps the line intact under concurrent appends.
+    /// </summary>
+    private static void AppendLine(string path, string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+        stream.Write(bytes, 0, bytes.Length);
+    }
+
+    /// <summary>
+    /// PERF-14: creates <paramref name="dir"/> only when the resolved path is
+    /// new or the folder was deleted meanwhile — one warm log line must not
+    /// call the disk creator on every write.
+    /// </summary>
+    private static void EnsureLogDir(string dir)
+    {
+        if (string.Equals(_verifiedLogDir, dir, StringComparison.OrdinalIgnoreCase) && Directory.Exists(dir))
+            return;
+
+        Interlocked.Increment(ref _logDirCreateOps);
+        Directory.CreateDirectory(dir);
+        _verifiedLogDir = dir;
+    }
+
     private static void RotateIfTooLarge(string path)
     {
         try
@@ -102,13 +153,40 @@ public static class LogService
             var info = new FileInfo(path);
             if (!info.Exists || info.Length < MaxLogBytes) return;
 
-            var rotated = Path.Combine(LogDir, $"walllift-{DateTime.Now:yyyyMMdd-HHmmssfff}.log");
+            // PERF-14: derive the directory from the path being written
+            // instead of LogDir — LogDir resolves SettingsStorage, which must
+            // never be reached while the LogService lock is held (lock order:
+            // SettingsStorage.Sync is always taken first).
+            var dir = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(dir)) return;
+
+            var rotated = Path.Combine(dir, $"walllift-{DateTime.Now:yyyyMMdd-HHmmssfff}.log");
             File.Move(path, rotated, true);
         }
         catch (Exception ex)
         {
             // Rotation is best-effort; keep writing to the current file.
-            try { File.AppendAllText(path, $"[rotate-failed] {ex.Message}{Environment.NewLine}"); } catch { }
+            RecordRotationFailure(path, ex);
+        }
+    }
+
+    /// <summary>
+    /// REL-33: rotation failures are best-effort, but their message may embed
+    /// the full profile path (e.g. a DirectoryNotFoundException raised after
+    /// the folder vanished between the size check and the move), so it goes
+    /// through <see cref="SafeMessage"/> before it reaches the log.
+    /// </summary>
+    /// <remarks>Caller must hold <see cref="Sync"/>.</remarks>
+    internal static void RecordRotationFailure(string path, Exception ex)
+    {
+        try
+        {
+            AppendLine(path, $"[rotate-failed] {SafeMessage(ex)}{Environment.NewLine}");
+        }
+        catch
+        {
+            // Deliberately not logged: this runs inside the log writer's own
+            // failure path — logging here would recurse (REL-33).
         }
     }
 
@@ -116,17 +194,39 @@ public static class LogService
     {
         try
         {
-            if (System.Threading.Interlocked.Increment(ref _writeFailures) != 1)
+            if (Interlocked.Increment(ref _writeFailures) != 1)
                 return;
 
             // Best effort outside LogDir (which may be the broken target).
             var fallback = Path.Combine(Path.GetTempPath(), "walllift-log-fallback.txt");
-            File.AppendAllText(fallback,
-                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] log write failed: {ex.Message}{Environment.NewLine}");
+            // REL-33: ex.Message may carry the full profile path — sanitize
+            // it exactly like a normal log line before it hits the disk.
+            AppendLine(fallback,
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] log write failed: {SafeMessage(ex)}{Environment.NewLine}");
         }
         catch
         {
             // Nowhere left to report — logging must never crash the app.
+        }
+    }
+
+    /// <summary>
+    /// REL-33: every raw <c>Exception.Message</c> written from a log-failure
+    /// path must be sanitized first — it can embed the account profile path
+    /// (<c>C:\Users\...</c>) just like a regular log message.
+    /// </summary>
+    private static string SafeMessage(Exception ex)
+    {
+        try
+        {
+            return Sanitize(ex.Message);
+        }
+        catch
+        {
+            // Deliberately not logged: SafeMessage runs on the failure path
+            // of the log writer itself — a failure here must not recurse
+            // (REL-33).
+            return "[exception message unavailable]";
         }
     }
 }
