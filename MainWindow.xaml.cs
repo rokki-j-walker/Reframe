@@ -1030,8 +1030,8 @@ public partial class MainWindow : Window
                 : requiredBytes + safetyMargin;
             detail = LocalizationService.T("settings.dialog.low_disk_stats",
                 ("path", root),
-                ("required", FormatMegabytes(required)),
-                ("available", FormatMegabytes(available)));
+                ("required", MegabytesNumber(required)),
+                ("available", MegabytesNumber(available)));
             return available >= required;
         }
         catch (Exception ex)
@@ -1042,8 +1042,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private static string FormatMegabytes(long bytes)
-        => (bytes / (1024.0 * 1024)).ToString("0", CultureInfo.InvariantCulture) + " MB";
+    /// <summary>
+    /// LOC-11: digits only. The unit belongs to the localized template
+    /// (<c>Required: {required} MB</c>), so appending it here produced
+    /// "Required: 5120 MB MB" / "Требуется: 5120 МБ МБ" in both locales.
+    /// </summary>
+    private static string MegabytesNumber(long bytes)
+        => (bytes / (1024.0 * 1024)).ToString("0", CultureInfo.InvariantCulture);
 
     private bool TryCollectSettings(bool showErrors, out AppSettings settings)
     {

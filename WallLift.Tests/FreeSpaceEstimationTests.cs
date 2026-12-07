@@ -107,4 +107,62 @@ public class FreeSpaceEstimationTests
             LocalizationService.Load("en");
         }
     }
+
+    [Theory]
+    // LOC-11: the number helper used to append the unit as well, so the
+    // dialog read "Required: 5120 MB MB" / "Требуется: 5120 МБ МБ".
+    [InlineData("en", " MB")]
+    [InlineData("ru", " МБ")]
+    public void LowDiskStatsContainExactlyOneUnitPerValue(string language, string unit)
+    {
+        LocalizationService.Load(language);
+        try
+        {
+            var ok = MainWindow.HasFreeSpace(Path.GetTempPath(), long.MaxValue, out var detail);
+
+            Assert.False(ok, "an enormous requirement must be rejected");
+            // The template must resolve instead of leaking the raw key.
+            Assert.DoesNotContain("settings.dialog.low_disk_stats", detail);
+            // Exactly two placeholders (required + available), never four.
+            Assert.Equal(2, CountOccurrences(detail, unit));
+            Assert.DoesNotContain(unit + unit, detail);
+            // Every unit follows a number: "5120 MB", never a bare unit.
+            Assert.Matches(@"\d " + unit.Trim(), detail);
+        }
+        finally
+        {
+            LocalizationService.Load("en");
+        }
+    }
+
+    [Fact]
+    public void MegabytesNumber_NeverAppendsAUnit()
+    {
+        // Source-level backstop: the unit lives in lang/*.json only.
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "WallLift.csproj")))
+            dir = Path.GetDirectoryName(dir);
+        var code = File.ReadAllText(Path.Combine(dir!, "MainWindow.xaml.cs"));
+
+        var start = code.IndexOf("private static string MegabytesNumber(", StringComparison.Ordinal);
+        Assert.True(start >= 0, "MegabytesNumber not found");
+        var body = code[start..Math.Min(code.Length, start + 400)];
+
+        Assert.DoesNotContain("\" MB\"", body);
+        Assert.DoesNotContain("\" МБ\"", body);
+        Assert.Contains("CultureInfo.InvariantCulture", body);
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        var count = 0;
+        var index = text.IndexOf(value, StringComparison.Ordinal);
+        while (index >= 0)
+        {
+            count++;
+            index = text.IndexOf(value, index + value.Length, StringComparison.Ordinal);
+        }
+
+        return count;
+    }
 }
