@@ -84,6 +84,15 @@ public sealed class StyleAnalyzer
             throw new LocalizedMessageException(LocalizationService.T("processor.style_unavailable"));
         }
 
+        // SEC-16: verify the pinned helper once per session immediately
+        // before the first Process.Start. The pipeline gate in
+        // ImageProcessor blocks a swapped binary for a whole batch; this
+        // second line covers direct helper launches, still hashes before
+        // every first launch of the session, and only logs a mismatch
+        // here so an installed helper keeps its established fallback
+        // behaviour.
+        AiLaunchGuard.VerifyAndLog(AiAssetsService.StyleAnalyzerExe);
+
         var outputPath = Path.Combine(Path.GetTempPath(), "walllift_style_" + Guid.NewGuid().ToString("N") + ".json");
         try
         {

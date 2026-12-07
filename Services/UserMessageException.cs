@@ -56,21 +56,15 @@ public sealed class LocalizedMessageException : InvalidOperationException
 /// </summary>
 public static class ErrorLocalizer
 {
+    /// <summary>
+    /// Localized text for a dialog body / error text. LOC-15: this used to
+    /// know only UserMessage/Localized/HttpRequest and showed "unexpected
+    /// error" for a full disk or a locked file — it now shares
+    /// <see cref="Summary"/>'s exception table, so dialogs and lists always
+    /// say the same thing for the same exception.
+    /// </summary>
     public static string Describe(Exception ex, string fallbackKey = "common.error_unexpected")
-    {
-        if (ex is UserMessageException user) return user.LocalizedMessage;
-        // LOC-05: the marker carries an already-localized reason (e.g. the
-        // ImageProcessor constructor rejects output==source); showing the
-        // generic fallback here would hide the real cause.
-        if (ex is LocalizedMessageException localized) return localized.Message;
-        if (ex is HttpRequestException http)
-        {
-            var status = http.StatusCode is { } code ? ((int)code).ToString() : "?";
-            return LocalizationService.T("common.network_error", ("status", status));
-        }
-
-        return LocalizationService.T(fallbackKey);
-    }
+        => Summary(ex, fallbackKey);
 
     /// <summary>Technical detail for the log or the dialog details pane.</summary>
     public static string? TechnicalDetails(Exception ex)
@@ -117,6 +111,8 @@ public static class ErrorLocalizer
                 return LocalizationService.T("common.error_cancelled_or_timeout");
             case LocalizedMessageException localized:
                 // LOC-04: an explicit marker — WallLift produced this text.
+                // LOC-05: Describe() routes here too, so a failed start
+                // shows the marker's concrete reason, not a generic error.
                 return localized.Message;
             case InvalidOperationException:
                 // LOC-04: an unmarked InvalidOperationException may come from

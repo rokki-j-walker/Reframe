@@ -786,6 +786,16 @@ public sealed class ImageProcessor : IDisposable
                     var model = Settings.AiModel;
                     if (Settings.AutoStyleAnalysis)
                     {
+                        // SEC-16: deep-verify the pinned style helper once per
+                        // session before the batch first launches it — a
+                        // swapped binary in the tools folder must not run
+                        // (AI-03: only the default install is pinned, so a
+                        // custom build skips the gate). An *absent* helper
+                        // stays a StyleAnalyzer "unavailable" case below and
+                        // must not fail the file.
+                        if (File.Exists(AiAssetsService.StyleAnalyzerExe))
+                            AiLaunchGuard.EnsureVerified(AiAssetsService.StyleAnalyzerExe);
+
                         if (uiEnabled) CurrentProgressChanged?.Invoke(46, LocalizationService.T("processor.analyzing_style"));
                         model = await _styleAnalyzer.ChooseModelAsync(file, Settings.AiModel, Token);
                         if (uiEnabled) CurrentProgressChanged?.Invoke(47, LocalizationService.T("processor.auto_model", ("model", model)));
@@ -1467,6 +1477,13 @@ public sealed class ImageProcessor : IDisposable
                 LocalizationService.T("processor.realesrgan_missing", ("path", executable)),
                 executable);
         }
+
+        // SEC-16: deep-verify the pinned upscaler once per session, right
+        // before its first launch — the pin used to be checked only by an
+        // explicit Verify/Download, leaving a window in which the file under
+        // the tools folder could be swapped (AI-03: a custom executable
+        // outside the tools dir is never hashed against the pin).
+        AiLaunchGuard.EnsureVerified(executable);
 
         var tempDir = Path.Combine(Path.GetTempPath(), "walllift_ai_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Linq;
 using WallLift.Services;
 using Xunit;
@@ -144,5 +145,116 @@ public class GpuServiceTests : IDisposable
         // display order — classification has priority over the RAM tiebreak.
         Assert.Equal("NVIDIA GeForce RTX 4080", options[0].Name);
         Assert.Equal(0, options[1].Index);
+    }
+
+    // ---------------------------------------------------------------- PERF-15
+
+    [Fact]
+    public void HungEnumeration_BoundsTheWaitAndStillCachesTheRealResult()
+    {
+        var release = new ManualResetEventSlim(false);
+        var started = new ManualResetEventSlim(false);
+        var calls = 0;
+        var originalTimeout = GpuService.EnumerationTimeout;
+        GpuService.EnumerationTimeout = TimeSpan.FromMilliseconds(250);
+        try
+        {
+            GpuService.EnumerationOverride = () =>
+            {
+                Interlocked.Increment(ref calls);
+                started.Set();
+                // The "hung WMI" stand-in: it blocks until the test releases
+                // it, which must never block the GetOptions caller that long.
+                release.Wait(TimeSpan.FromSeconds(30));
+                return new (string, long)[]
+                    { ("NVIDIA GeForce RTX 4080", 8L * 1024 * 1024 * 1024) };
+            };
+
+            var stopwatch = Stopwatch.StartNew();
+            var immediate = GpuService.GetOptions();
+            stopwatch.Stop();
+
+            Assert.True(started.Wait(TimeSpan.FromSeconds(5)), "the enumeration never started");
+            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5),
+                $"GetOptions blocked for {stopwatch.Elapsed.TotalSeconds:0.0}s while the " +
+                "query hangs — the UI thread must not wait on WMI (PERF-15)");
+
+            // While the query is in flight the caller gets the fallback
+            // list, and it is memoised so the timeout is paid only once.
+            var only = Assert.Single(immediate);
+            Assert.Equal("GPU 0", only.Name);
+            Assert.Equal(1, Volatile.Read(ref calls));
+            Assert.Same(immediate, GpuService.GetOptions());
+
+            // The real list replaces the fallback once the query completes.
+            release.Set();
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            var resolved = GpuService.GetOptions();
+            while (resolved[0].Name != "NVIDIA GeForce RTX 4080" &&
+                   DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(25);
+                resolved = GpuService.GetOptions();
+            }
+
+            Assert.Equal("NVIDIA GeForce RTX 4080", resolved[0].Name);
+            Assert.Equal(1, Volatile.Read(ref calls));
+        }
+        finally
+        {
+            release.Set();
+            GpuService.EnumerationTimeout = originalTimeout;
+        }
+    }
+
+    [Fact]
+    public void DeviceChangeDropsTheMemoisedList()
+    {
+        Action? changed = null;
+        var originalFactory = GpuService.DeviceWatcherFactory;
+        var calls = 0;
+        GpuService.DeviceWatcherFactory = onDevicesChanged =>
+        {
+            changed = onDevicesChanged;
+            return new NullSubscription();
+        };
+        try
+        {
+            GpuService.EnumerationOverride = () =>
+            {
+                var n = Interlocked.Increment(ref calls);
+                return new (string, long)[]
+                {
+                    n == 1
+                        ? ("Intel(R) UHD Graphics", 1L)
+                        : ("NVIDIA GeForce RTX 4080", 2L),
+                };
+            };
+
+            GpuService.StartDeviceWatcher();
+            Assert.NotNull(changed);
+
+            var first = GpuService.GetOptions();
+            Assert.Same(first, GpuService.GetOptions());
+            Assert.Equal(1, calls);
+
+            // The WMI watcher reports an added/removed adapter → the memoised
+            // list must be dropped and the next read re-enumerates.
+            changed!();
+
+            var second = GpuService.GetOptions();
+            Assert.Equal(2, calls);
+            Assert.NotSame(first, second);
+            Assert.Equal("NVIDIA GeForce RTX 4080", second[0].Name);
+        }
+        finally
+        {
+            GpuService.DeviceWatcherFactory = originalFactory;
+        }
+    }
+
+    private sealed class NullSubscription : IDisposable
+    {
+        public void Dispose() { }
     }
 }
