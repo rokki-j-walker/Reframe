@@ -208,6 +208,12 @@ public static class SettingsStorage
         lock (Sync)
         {
             var root = LoadObject();
+            if (_writeBlocked)
+            {
+                // REG-09: nothing trustworthy to merge onto — keep the file.
+                LogService.Error("Settings save skipped: settings.json is unreadable and no backup exists");
+                return;
+            }
             MigrateLegacyKeys(root);
             RaiseSchemaVersion(root);
 
@@ -260,6 +266,13 @@ public static class SettingsStorage
         lock (Sync)
         {
             var root = LoadObject();
+            if (_writeBlocked)
+            {
+                // REG-09: same rule as SaveSettings — never overwrite a file
+                // that could not be read and has no backup.
+                LogService.Error($"SetValue({key}) skipped: settings.json is unreadable and no backup exists");
+                return;
+            }
             MigrateLegacyKeys(root);
             root[key] = ToNode(value);
             WriteAtomic(root);
@@ -275,11 +288,20 @@ public static class SettingsStorage
     /// </summary>
     private static bool _mainFileHealthy = true;
 
+    /// <summary>
+    /// REG-09: set when the main file was unreadable <b>and</b> no backup
+    /// could serve as a merge base. The next write is then skipped, so an
+    /// unreadable file is never replaced with invented content. Read/written
+    /// under <see cref="Sync"/> only.
+    /// </summary>
+    private static bool _writeBlocked;
+
     public static JsonObject LoadObject()
     {
         lock (Sync)
         {
             _mainFileHealthy = true;
+            _writeBlocked = false;
             string? json = null;
             var readFailed = false;
 
@@ -344,34 +366,62 @@ public static class SettingsStorage
 
             if (readFailed)
             {
-                // Unreadable but not known to be corrupt: keep .bak untouched
-                // on the next write, and do not invent settings from it.
+                // REG-09: the main file could not be read (AV lock, transient
+                // IO error). Building the next save on an invented empty root
+                // is exactly how unknown and processing keys used to get
+                // wiped, so prefer the backup — the same recovery the corrupt
+                // path uses.
                 _mainFileHealthy = false;
+                if (TryLoadBackup(out var lockedBase))
+                {
+                    LogService.Warning(
+                        "settings.json was unreadable; the backup is used as the base for the next save");
+                    return lockedBase;
+                }
+
+                // No trustworthy merge base: block the write instead of
+                // replacing a file we could not even read (REG-09).
+                _writeBlocked = true;
+                LogService.Error(
+                    "settings.json is unreadable and no backup exists; the next save is skipped");
                 return new JsonObject();
             }
 
             // REG-05: recover from the backup instead of silently starting
             // over — docs/backup-restore.md promises this recovery.
-            if (File.Exists(BackupFile))
+            if (TryLoadBackup(out var recovered))
             {
-                try
-                {
-                    var backupJson = File.ReadAllText(BackupFile);
-                    if (!string.IsNullOrWhiteSpace(backupJson) &&
-                        JsonNode.Parse(backupJson) is JsonObject backupRoot)
-                    {
-                        LogService.Warning(
-                            "settings.json was unreadable; settings recovered from the backup");
-                        return backupRoot;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    LogService.Error("Failed to read the settings backup", ex);
-                }
+                LogService.Warning("settings.json was corrupt or empty; settings recovered from the backup");
+                return recovered;
             }
 
             return new JsonObject();
+        }
+    }
+
+    /// <summary>
+    /// REG-05/REG-09: read <see cref="BackupFile"/> when it holds a JSON
+    /// object. Split out so the corrupt path and the unreadable path share
+    /// exactly one recovery implementation.
+    /// </summary>
+    private static bool TryLoadBackup(out JsonObject root)
+    {
+        root = new JsonObject();
+        try
+        {
+            if (!File.Exists(BackupFile)) return false;
+
+            var backupJson = File.ReadAllText(BackupFile);
+            if (string.IsNullOrWhiteSpace(backupJson)) return false;
+            if (JsonNode.Parse(backupJson) is not JsonObject parsed) return false;
+
+            root = parsed;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Failed to read the settings backup", ex);
+            return false;
         }
     }
 
