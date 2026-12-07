@@ -1,6 +1,7 @@
 #define MyAppName "WallLift"
-; BLD-17: the release version must follow the csproj — CI passes it with
-; /DMyAppVersion=<version>; the literal below is only a local fallback.
+; BLD-17/DOC-16: the release version must follow the csproj — CI and
+; scripts\build-installer.ps1 pass it with /DMyAppVersion=<version>; the
+; literal below is only a last-resort fallback for a manual ISCC run.
 #ifndef MyAppVersion
   #define MyAppVersion "0.3.0"
 #endif

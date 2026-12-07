@@ -26,14 +26,32 @@ if ($LASTEXITCODE -ne 0) {
     throw "publish.ps1 failed with exit code $LASTEXITCODE"
 }
 
+# DOC-16: BLD-17 wired the csproj version into the CI build only, so a local
+# run compiled the literal fallback in WallLift.iss and a stale artifact was
+# indistinguishable from a fresh one. Pass the version explicitly here too.
+[xml]$csproj = Get-Content (Join-Path $root "WallLift.csproj")
+$version = @($csproj.Project.PropertyGroup.Version) |
+    Where-Object { $_ } | Select-Object -First 1
+if (-not $version) {
+    throw "Version not found in WallLift.csproj"
+}
+Write-Host "Installer version: $version"
+
 Push-Location (Join-Path $root "installer")
 try {
-    & $iscc "WallLift.iss"
+    & $iscc "/DMyAppVersion=$version" "WallLift.iss"
     # BLD-15: never print "Installer created" after a failed compile.
     if ($LASTEXITCODE -ne 0) {
         throw "ISCC failed with exit code $LASTEXITCODE"
     }
+    # DOC-16: print the artifact's name, timestamp and hash so an old build
+    # from installer\Output can never be mistaken for a fresh one.
+    $out = Get-ChildItem (Join-Path $root "installer\Output\*-setup-windows-x64.exe") |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $out) { throw "DOC-16: ISCC reported success but no installer was produced" }
+    $hash = (Get-FileHash -Path $out.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Host "Installer created in installer\Output"
+    Write-Host "$($out.Name)  $($out.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))  sha256=$hash"
 }
 finally {
     Pop-Location

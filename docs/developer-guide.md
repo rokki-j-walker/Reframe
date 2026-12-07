@@ -55,9 +55,16 @@ dotnet test WallLift.Tests\WallLift.Tests.csproj
 
 ## Тесты
 
-- Unit: `WallLift.Tests`.
-- Harness обработки: см. историю/аудит; проверяет EXIF, форматы, TIFF, AI.
-- UI smoke: `tests/ui-smoke.ps1`.
+- Unit: `WallLift.Tests` (`dotnet test WallLift.Tests\WallLift.Tests.csproj`).
+- EXIF/форматы/масштаб/TIFF/AI — конкретные тестовые классы (отдельного
+  «harness»-скрипта в репозитории нет): `ExifOrientationTests`,
+  `FormatAndScaleTests`, `ImageProcessorIntegrationTests`. Точечно:
+
+  ```powershell
+  dotnet test WallLift.Tests\WallLift.Tests.csproj --filter "FullyQualifiedName~ExifOrientationTests|FullyQualifiedName~FormatAndScaleTests|FullyQualifiedName~ImageProcessorIntegrationTests"
+  ```
+
+- UI smoke: `tests/ui-smoke.ps1`; UI matrix (en/ru × Light/Dark): `tests/ui-matrix.ps1`; cold start с аргументами командной строки: `tests/coldstart-args.ps1`.
 
 ## Релиз
 

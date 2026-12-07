@@ -2,16 +2,98 @@
 
 All notable changes to WallLift are documented here.
 
+> Теги `v<version>` ставятся **только при фактическом релизе** (создание
+> тегов — по явной команде, см. `docs/release-checklist.md`). На 2026-12-07
+> тегов в репозитории нет, поэтому все ещё не выпущенные изменения лежат в
+> `[Unreleased]` и получат дату вместе с релизом.
+
+## [Unreleased]
+
+Не выпущено: ни тега, ни даты релиза для этих изменений пока нет.
+
+### Sprint 11 (audit 2026-12-07, in progress; commits from `dfd31fa`)
+
+- Command-line arguments are applied on a cold start too, not only through
+  the single-instance pipe: `WallLift.exe <path>` used to be silently
+  ignored by the first instance; buffering appends instead of overwriting
+  and parsing lives in `MainWindow.ResolveExternalArguments`
+  (`FUN-29`, `ExternalArgumentTests`, `tests/coldstart-args.ps1`).
+- The whole test run redirects `%APPDATA%` to a temp sandbox
+  (`TestProfileSandbox`), so tests never write the real profile or its logs
+  (`TST-08`, `ProfileIsolationTests`).
+- The low-disk dialog renders one unit per value — no more
+  «5120 MB MB» (`LOC-11`).
+- Release notes are shown in full (no 1200-character cut, no 120 px
+  `MaxHeight`), and the fixed-size Design/Update/FirstLaunch dialogs clamp
+  themselves to the work area (`VIS-28`, `VIS-29`).
+- The CI workflow parses again: a `//` line was not YAML, so GitHub rejected
+  the whole file and **no job had ever run** — the CI/signing/SHA256SUMS
+  claims in `[0.3.0]` stayed conditional until this fix; the publish step
+  also keeps the win-x64 RID (`BLD-19`, `BLD-20`, `WorkflowSyntaxTests`,
+  new `Validate workflow` step).
+- An unreadable `settings.json` is never used as an empty merge base: the
+  save recovers from `.bak`, or is skipped with an ERROR log while the file
+  stays byte-identical (`REG-09`, `SettingsReadFailureTests`).
+- The installer is re-validated a second time **after** the confirmation
+  dialog, immediately before launch — the previous check ran before the
+  modal dialog and left a TOCTOU window (`SEC-15`, `UpdateLaunchValidationTests`).
+- `docs/backup-restore.md` rewritten to match what `LoadObject` actually
+  does (`.corrupt-*` only for JSON errors, `.bak` recovery, a reset needs
+  both files) (`DOC-12`, `BackupRestoreDocTests`).
+- Sprint 11 P3 batch: sizes render through the language packs (`LOC-12`);
+  `LanguageChanged` now reaches the AI settings panel (`LOC-13`, `DEAD-02`);
+  accessible names for all five progress bars (`A11Y-01`); initial focus
+  lands in the content and shortcut hints are announced (`A11Y-02`); Start
+  is disabled while the inline AI panel is busy (`REG-11`); progress items
+  expose the full path as a tooltip (`VIS-30`); the crash path reports
+  `processing.failed` instead of a bogus error count (`VIS-31`); adaptive
+  height is not raised back above the work area (`VIS-32`); dead `x:Name`
+  declarations removed with a test (`DEAD-01`). Tests:
+  `AccessibilityAndProgressTests`, `LocalizationHardeningTests`; lang packs
+  302 → 311 keys with parity.
+- Documentation (DOC-13…DOC-16): README launch instructions now work
+  verbatim on a clean clone (`WallLift.lnk` is gitignored, `dotnet build`
+  comes first, `win-arm64` profile mentioned); the release checklist and
+  developer guide reference only files/tests that exist (`ExifOrientationTests`,
+  `FormatAndScaleTests`, `ImageProcessorIntegrationTests` instead of the
+  non-existent harness); this changelog gained `[Unreleased]` with sprint 10
+  under its real dates plus `REG-03`/`REL-30`; `output_base_dir`, the
+  `processing-warnings-*.txt` report and the «already running» notice are
+  documented; `scripts/build-installer.ps1` passes `/DMyAppVersion` from the
+  csproj instead of the literal in `installer/WallLift.iss`.
+
+### Sprint 10 (audit 2026-12-04, closed 2026-12-05; commits from `3621d1f`)
+
+- AI/StyleAnalyzer timeout is now an error, not a user cancel: a hung upscaler falls back to a standard resize instead of silently losing the file (`AI-04`); a failed save never deletes a pre-existing destination file (`FUN-22`); the output path can never equal the source (`FUN-25`).
+- Target-size pixel budget: absurd `min_width` or "long" images fail with a localized `too_large` before any allocation (`FUN-23`); the input MaxPixels guard fails closed (`REL-19`).
+- Start is re-entrancy-proof — a double click / second Ctrl+Enter can no longer open two progress windows (`FUN-24`); a failed settings write at start shows the localized save warning (`REG-07`).
+- Single-instance: the pipe delivers *all* arguments (`REL-20`), the listener starts before the first-launch dialog with pending args applied after `Loaded` (`REL-28`, `FUN-28`), a failed activation is a warning plus an "already running" notice instead of a silent exit.
+- A crash before the main window exists finishes the process with `Shutdown(1)` instead of leaving an invisible window-less process behind (`REL-30`).
+- Settings: `save_settings=false` survives restarts (`REG-04`); a corrupt `settings.json` recovers from `.bak` and never clobbers it with corrupt content (`REG-05`); `schema_version` only moves forward (`REG-08`).
+- High contrast rolls back when the OS leaves HC and is handled in every appearance mode (`VIS-21`).
+- Corrupt AI archives are repaired by Download with separate counters (`SEC-09`); zip CRC is really validated (`SEC-11`); SHA256SUMS matches only the exact installer name (`SEC-12`).
+- Downloads: 120 s idle timeout on response bodies plus 3-attempt retry with backoff (`REL-21`, `REL-27`).
+- Error summaries stay one short line — cmd/stdout/stderr dumps moved to tooltip/report details (`LOC-06`); no raw English in FNF/DNFE summaries (`LOC-08`); a per-file style-analysis failure no longer disables analysis for the whole batch and is surfaced as a warning (`AI-06`).
+- Cancel interrupts long copies/encodes (`REL-22`); no `%TEMP%` orphan after a cancelled cooldown (`REL-23`); progress events are raised outside the stats lock (`PERF-09`).
+- EXIF orientation honoured by the WPF fallback decoder (`FUN-26`); TIFF keeps straight (unpremultiplied) alpha (`FUN-27`).
+- The compact progress window reaches the same end state when the processor throws (`VIS-22`); the warnings header no longer grows past the 2000-row cap (`VIS-23`); compact mode is keyboard-reachable (`VIS-24`); the pause hint shows text (`VIS-25`).
+- Release scripts fail on non-zero exit codes and refuse non-Release configurations (`BLD-15`, `BLD-16`); CI restore uses the win-x64 publish profile (`BLD-13`) and triggers on `master` (`BLD-14`); the installer version follows the csproj (`BLD-17` — CI only until DOC-16 wired the same `/DMyAppVersion` into `scripts/build-installer.ps1`); dead `Themes\*.xaml` copy config removed (`BLD-18`).
+- `ImageProcessor` disposes its CTS/pause event with the progress window (`REL-25`); AI fallback parameters persist under a lock and respect "Save last settings" (`REL-26`, `REG-06`).
+- Localization: unified lock for `Load`/`T`/`IsKnownMessage` (`LOC-07`); 73 dead language keys removed (373 → 302, parity kept) and Russian plural forms wired into the selected-files counter (`LOC-10`).
+- Logs redact the profile path to `%USERPROFILE%`, rotate at 10 MB and signal write failures to a fallback file (`REL-31`).
+- Updates: the installer is re-hashed after download and before the confirmation dialog (`SEC-10`) — the launch-side re-check was still missing here and was added later as `SEC-15` (см. спринт 11); `0x80092010` gets its own revocation policy and message (`SEC-13`); an optional signer thumbprint pin is ready for the CI certificate (`SEC-14`).
+- GPU selection keeps the system enumeration order for `-g` with documented Vulkan semantics and self-healing retries (`AI-05`); the WMI query is warmed in the background (`PERF-12`); Download deep-checks run off the UI thread (`PERF-10`); the second instance never blocks its dispatcher on the pipe (`PERF-11`).
+
 ## [0.3.0] - 2026-12-01
 
 ### Added
-- Unit-тесты (`WallLift.Tests`), CI workflow, publish-профили, Inno Setup installer.
+- Unit-тесты (`WallLift.Tests`), CI workflow, publish-профили (`win-x64`, `win-arm64`), Inno Setup installer.
 - Single-instance activation with command-line path forwarding.
 - First-launch language selection.
 - SHA256/Authenticode verification for downloaded updates.
 - Pinned SHA256 manifest for every AI asset with fail-closed verification (`SEC-01`).
 - Update installs require a pinned SHA256 and a signature from the expected publisher; unsigned/foreign installers are refused (`SEC-02`).
-- CI job that builds the installer, signs it (when a certificate secret is configured), verifies the signature and publishes `SHA256SUMS.txt` (`BLD-11`).
+- CI job that builds the installer, verifies the signature and publishes `SHA256SUMS.txt` (`BLD-11`). **Условно:** подпись выполняется только при настроенных секретах `WALLLIFT_CERT_BASE64`/`WALLLIFT_CERT_PASSWORD` (без них установщик остаётся неподписанным), а workflow, как закоммиченный, был невалидным YAML (`//`, `BLD-19`) и не запускался вовсе до исправления в спринте 11 — см. `[Unreleased]` (`BLD-19`/`BLD-20`).
 - Compact progress mode (half width, pause, expand, open result/close); fixed-size and 10 px lower in compact mode.
 - Custom app-styled dialogs; fixed-size native flags.
 - AI settings embedded in the main window when there is enough room.
@@ -29,6 +111,7 @@ All notable changes to WallLift are documented here.
 
 ### Changed
 - Settings are typed, bool-safe, merge-saved, atomic, with backup and schema version.
+- Schema 2 → 3: Python-era keys (`theme_mode`, `theme_id`, `color_theme`, `size_preset`) are archived once into `settings.json.legacy.json` and never rewritten; unknown keys are preserved by merge-save (`REG-03`, committed 2026-12-01).
 - Full en/ru localization with live bindings; all user-facing messages localized.
 - Error summaries are localized (`ErrorLocalizer.Summary`); `LocalizedMessageException` marks WallLift's own texts, raw detail stays in tooltip/log/details (`LOC-02`…`LOC-04`). `Describe` shows the marker's concrete reason too, so a failed start reports the real cause instead of a generic message (`LOC-05`).
 - Custom AI builds are never compared against the pinned default hashes; only the selected model is required (`AI-03`).
@@ -59,25 +142,6 @@ All notable changes to WallLift are documented here.
 - AI process deadlock/cancel; EXIF/TIFF output; partial files.
 - Progress lists/current file/errors; close/cancel behavior.
 - Console window when launching the GUI app (use `.exe`/shortcut; `dotnet run` remains a console host).
-- Sprint 10 (audit 2026-12-04, closed 2026-12-05, commits from `3621d1f`):
-  - AI/StyleAnalyzer timeout is now an error, not a user cancel: a hung upscaler falls back to a standard resize instead of silently losing the file (`AI-04`); a failed save never deletes a pre-existing destination file (`FUN-22`); the output path can never equal the source (`FUN-25`).
-  - Target-size pixel budget: absurd `min_width` or "long" images fail with a localized `too_large` before any allocation (`FUN-23`); the input MaxPixels guard fails closed (`REL-19`).
-  - Start is re-entrancy-proof — a double click / second Ctrl+Enter can no longer open two progress windows (`FUN-24`); a failed settings write at start shows the localized save warning (`REG-07`).
-  - Single-instance: the pipe delivers *all* arguments (`REL-20`), the listener starts before the first-launch dialog with pending args applied after `Loaded` (`REL-28`, `FUN-28`), a failed activation is a warning plus an "already running" notice instead of a silent exit.
-  - Settings: `save_settings=false` survives restarts (`REG-04`); a corrupt `settings.json` recovers from `.bak` and never clobbers it with corrupt content (`REG-05`); `schema_version` only moves forward (`REG-08`).
-  - High contrast rolls back when the OS leaves HC and is handled in every appearance mode (`VIS-21`).
-  - Corrupt AI archives are repaired by Download with separate counters (`SEC-09`); zip CRC is really validated (`SEC-11`); SHA256SUMS matches only the exact installer name (`SEC-12`).
-  - Downloads: 120 s idle timeout on response bodies plus 3-attempt retry with backoff (`REL-21`, `REL-27`).
-  - Error summaries stay one short line — cmd/stdout/stderr dumps moved to tooltip/report details (`LOC-06`); no raw English in FNF/DNFE summaries (`LOC-08`); a per-file style-analysis failure no longer disables analysis for the whole batch and is surfaced as a warning (`AI-06`).
-  - Cancel interrupts long copies/encodes (`REL-22`); no `%TEMP%` orphan after a cancelled cooldown (`REL-23`); progress events are raised outside the stats lock (`PERF-09`).
-  - EXIF orientation honoured by the WPF fallback decoder (`FUN-26`); TIFF keeps straight (unpremultiplied) alpha (`FUN-27`).
-  - The compact progress window reaches the same end state when the processor throws (`VIS-22`); the warnings header no longer grows past the 2000-row cap (`VIS-23`); compact mode is keyboard-reachable (`VIS-24`); the pause hint shows text (`VIS-25`).
-  - Release scripts fail on non-zero exit codes and refuse non-Release configurations (`BLD-15`, `BLD-16`); CI restore uses the win-x64 publish profile (`BLD-13`) and triggers on `master` (`BLD-14`); the installer version follows the csproj (`BLD-17`); dead `Themes\*.xaml` copy config removed (`BLD-18`).
-  - `ImageProcessor` disposes its CTS/pause event with the progress window (`REL-25`); AI fallback parameters persist under a lock and respect "Save last settings" (`REL-26`, `REG-06`).
-  - Localization: unified lock for `Load`/`T`/`IsKnownMessage` (`LOC-07`); 73 dead language keys removed (373 → 302, parity kept) and Russian plural forms wired into the selected-files counter (`LOC-10`).
-  - Logs redact the profile path to `%USERPROFILE%`, rotate at 10 MB and signal write failures to a fallback file (`REL-31`).
-  - Updates: the installer is re-hashed right before launch (`SEC-10`); `0x80092010` gets its own revocation policy and message (`SEC-13`); an optional signer thumbprint pin is ready for the CI certificate (`SEC-14`).
-  - GPU selection keeps the system enumeration order for `-g` with documented Vulkan semantics and self-healing retries (`AI-05`); the WMI query is warmed in the background (`PERF-12`); Download deep-checks run off the UI thread (`PERF-10`); the second instance never blocks its dispatcher on the pipe (`PERF-11`).
 
 ## [0.2.0] - 2026-11-30
 

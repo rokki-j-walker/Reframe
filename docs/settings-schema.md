@@ -12,6 +12,7 @@
 | `jpeg_quality` | int | 100 | Качество JPG/WEBP (1–100) |
 | `output_format` | string | jpg | `keep/jpg/png/webp/bmp/tiff` |
 | `output_folder_name` | string | WallLift_result | Имя папки результата |
+| `output_base_dir` | string | null | Явно выбранная базовая папка результата для конкретного запуска; читается при загрузке, но при **любом** сохранении удаляется из файла (`SaveSettings` → `root.Remove`), поэтому в `settings.json` не живёт |
 | `process_mode` | string | threads | `normal/threads/ai` |
 | `max_workers` | int | 4 | Потоки (1–64) |
 | `keep_original_if_no_resize` | bool | true | Копировать без изменений |
@@ -22,8 +23,8 @@
 | `appearance_mode` | string | System | `System/Light/Dark` |
 | `size_preset_id` | string | wfhd | id пресета |
 | `window_maximized` | bool | false | Состояние окна |
-| `window_left/top` | double? | null | Позиция |
-| `window_width/height` | double | 920/580 | Размер |
+| `window_left`, `window_top` | double? | null | Позиция |
+| `window_width`, `window_height` | double | 920/580 | Размер |
 | `ai_model` | string | realesrgan-x4plus | Модель |
 | `auto_style_analysis` | bool | false | CLIP-анализ |
 | `ai_scale` | int | 4 | 2–4 |
