@@ -14,6 +14,9 @@ public partial class DesignWindow : Window
     {
         InitializeComponent();
         WindowChromeHelper.Attach(this, fixedSize: true);
+        // VIS-29: NoResize dialog - shrink to the monitor's work area so the
+        // button row never falls off-screen (1366x768 @200% = 683x360 DIP).
+        SourceInitialized += (_, _) => WindowPlacement.FitToWorkArea(this);
         _originalMode = currentMode is "Dark" or "Light" or "System" ? currentMode : "System";
 
         SystemOption.IsChecked = _originalMode == "System";

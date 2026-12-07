@@ -10,7 +10,10 @@ public partial class FirstLaunchWindow : Window
     {
         InitializeComponent();
         WindowChromeHelper.Attach(this, fixedSize: true);
-        // VIS-19: CenterScreen anchors to the primary monitor deliberately —
+        // VIS-29: NoResize dialog - shrink to the monitor's work area so the
+        // language list and the Continue button stay visible.
+        SourceInitialized += (_, _) => WindowPlacement.FitToWorkArea(this);
+        // VIS-19: CenterScreen anchors to the primary monitor deliberately -
         // MainWindow has no saved position yet, so primary is the predictable
         // choice. In test mode the window is moved to the secondary screen.
         WindowPlacement.ApplyTestScreenIfRequested(this);

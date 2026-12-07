@@ -25,6 +25,9 @@ public partial class UpdateWindow : Window
     {
         InitializeComponent();
         WindowChromeHelper.Attach(this, fixedSize: true);
+        // VIS-29: NoResize dialog - the release notes and the button row must
+        // stay reachable on small work areas (1366x768 @200% = 683x360 DIP).
+        SourceInitialized += (_, _) => WindowPlacement.FitToWorkArea(this);
         CurrentVersionText.Text = LocalizationService.T("update.current", ("version", UpdateChecker.CurrentVersion));
         StatusText.Text = LocalizationService.T("update.checking");
         Loaded += UpdateWindow_Loaded;
@@ -56,9 +59,11 @@ public partial class UpdateWindow : Window
                 LatestVersionText.Text += " · " + FormatSize(_update.Size);
 
             if (!string.IsNullOrWhiteSpace(_update.ReleaseNotes))
-                NotesText.Text = _update.ReleaseNotes.Length > 1200
-                    ? _update.ReleaseNotes[..1200] + "…"
-                    : _update.ReleaseNotes;
+            {
+                // VIS-28: show the notes in full - the window content scrolls,
+                // so nothing is hidden behind the old 1200-character cut.
+                NotesText.Text = _update.ReleaseNotes;
+            }
 
             // SEC-02: without a pinned SHA256 the update cannot be verified,
             // so the download is refused up front instead of after the fact.

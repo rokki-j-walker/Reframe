@@ -44,8 +44,10 @@
                 <TextBlock x:Name="LatestVersionText" Style="{StaticResource HintText}" Margin="0,2,0,0" />
                 <TextBlock x:Name="HashSourceText" Style="{StaticResource HintText}" Margin="0,2,0,0"
                            FontSize="11" TextWrapping="Wrap" />
+                <!-- VIS-28: no MaxHeight - a long release note must stay
+                     readable through the surrounding ScrollViewer. -->
                 <TextBlock x:Name="NotesText" TextWrapping="Wrap" FontSize="12" Margin="0,12,0,0"
-                           Foreground="{DynamicResource AppOnSurfaceVariantBrush}" MaxHeight="120" />
+                           Foreground="{DynamicResource AppOnSurfaceVariantBrush}" />
 
                 <StackPanel x:Name="ProgressPanel" Visibility="Collapsed" Margin="0,16,0,0">
                     <TextBlock x:Name="ProgressText" Style="{StaticResource HintText}" Margin="0,0,0,6" />
