@@ -75,16 +75,47 @@ jobs:
       - name: Publish
         run: dotnet publish WallLift.csproj -c Release -p:PublishProfile=win-x64
 
-      - name: Install Inno Setup (pinned)
+      - name: Install Inno Setup (hash-pinned)
         id: inno
         shell: pwsh
         run: |
           # BLD-12: the runner image no longer ships Inno Setup (removed from
           # windows-server 2025), so install a pinned version instead of
           # relying on whatever happens to be preinstalled.
+          # BLD-21: no `choco install` — its community script would run
+          # unverified on the very runner that builds the signed installer.
+          # The package is downloaded and pinned by hash, so is the vendor
+          # installer inside it (its SHA256 equals the checksum published by
+          # files.jrsoftware.org), and only then is a silent install run.
           $version = "6.7.1"
-          choco install innosetup --version=$version -y --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "choco install innosetup $version failed" }
+          $pkgUrl = "https://community.chocolatey.org/api/v2/package/innosetup/$version"
+          $pkgSha256 = "A0DAD33DB33099D9CD2B89AC2D08B5D70C589B15118CED3B95F469F044F99950"
+          $setupSha256 = "4D11E8050B6185E0D49BD9E8CC661A7A59F44959A621D31D11033124C4E8A7B0"
+
+          $pkg = Join-Path $env:RUNNER_TEMP "innosetup-$version.nupkg"
+          Invoke-WebRequest -Uri $pkgUrl -OutFile $pkg -UseBasicParsing
+          $actualPkg = (Get-FileHash $pkg -Algorithm SHA256).Hash
+          if ($actualPkg -ne $pkgSha256) {
+            throw "innosetup $version package hash mismatch: $actualPkg"
+          }
+
+          $extract = Join-Path $env:RUNNER_TEMP "innosetup-$version"
+          if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+          Copy-Item $pkg "$pkg.zip" -Force
+          Expand-Archive -Path "$pkg.zip" -DestinationPath $extract -Force
+
+          $setup = Join-Path $extract "tools\innosetup-$version.exe"
+          $actualSetup = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($actualSetup -ne $setupSha256) {
+            throw "innosetup $version installer hash mismatch: $actualSetup"
+          }
+
+          $inno = Start-Process -FilePath $setup -PassThru -Wait -ArgumentList `
+            "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/NOCANCEL","/SP-"
+          if ($inno.ExitCode -ne 0) {
+            throw "innosetup $version silent install failed: $($inno.ExitCode)"
+          }
+
           $candidates = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
@@ -94,7 +125,7 @@ jobs:
           if (-not $found) { throw "ISCC.exe not found after installing innosetup $version" }
           "path=$found" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "Using ISCC: $found (choco pin: innosetup $version)"
+          Write-Host "Using ISCC: $found (hash-pinned innosetup $version)"
 
       - name: Build installer
         shell: pwsh
@@ -128,14 +159,20 @@ jobs:
             exit 0
           }
           $certPath = Join-Path $env:RUNNER_TEMP "walllift.pfx"
-          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:BASE64_CERT))
-          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
-              $certPath, $env:CERT_PASSWORD,
-              [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
-          $signed = Set-AuthenticodeSignature -FilePath $file.FullName -Certificate $cert `
-              -HashAlgorithm SHA256 -TimestampServer "http://timestamp.digicert.com"
-          if ($signed.Status -ne "Valid") { throw "Signing failed: $($signed.Status)" }
-          Remove-Item $certPath -Force
+          try {
+            [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:BASE64_CERT))
+            # BLD-21: no Exportable flag — Set-AuthenticodeSignature uses the
+            # key in place, it never has to leave the key container.
+            $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
+                $certPath, $env:CERT_PASSWORD)
+            $signed = Set-AuthenticodeSignature -FilePath $file.FullName -Certificate $cert `
+                -HashAlgorithm SHA256 -TimestampServer "http://timestamp.digicert.com"
+            if ($signed.Status -ne "Valid") { throw "Signing failed: $($signed.Status)" }
+          } finally {
+            # BLD-21: a throw used to leave the password-bearing PFX in
+            # RUNNER_TEMP until the end of the job.
+            Remove-Item $certPath -Force -ErrorAction SilentlyContinue
+          }
           "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Verify signature
