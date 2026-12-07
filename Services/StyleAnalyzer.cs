@@ -19,6 +19,13 @@ public sealed class StyleAnalyzer
     /// <summary>AI-04: minutes a single helper run may take.</summary>
     internal const int StyleTimeoutMinutes = 3;
 
+    /// <summary>
+    /// IMG-07: bound for awaiting the redirected pipe readers after the
+    /// helper was killed (see ImageProcessor.DrainAfterKillAsync) — a
+    /// descendant that inherited the pipe must not hang the style stage.
+    /// </summary>
+    internal TimeSpan DrainTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
     private readonly ConcurrentDictionary<string, string> _cache = new(StringComparer.OrdinalIgnoreCase);
     private int _helperFailed;
     private int _reportedUnavailable;
@@ -59,9 +66,23 @@ public sealed class StyleAnalyzer
     private async Task<string> DetectModelAsync(string imagePath, string fallbackModel, CancellationToken token)
     {
         if (Volatile.Read(ref _helperFailed) != 0)
-            throw new InvalidOperationException("Style analyzer helper is unavailable.");
+        {
+            // IMG-01: this is a helper-level problem (start failure/timeout
+            // earlier in the batch). Flagging it here makes the
+            // once-per-batch guard in ChooseModelAsync apply, so the remaining
+            // files do not each produce a warning line.
+            Interlocked.Exchange(ref _helperFailed, 1);
+            throw new LocalizedMessageException(LocalizationService.T("processor.style_unavailable"));
+        }
+
         if (!AiAssetsService.IsClipModelAvailable() || !AiAssetsService.IsStyleAnalyzerAvailable())
-            throw new InvalidOperationException("Style analyzer helper or CLIP model is not available.");
+        {
+            // IMG-01: missing CLIP/style assets fail for *every* file of the
+            // batch — disable the helper up-front and report one concrete
+            // localized reason instead of a per-file "Unexpected error".
+            Interlocked.Exchange(ref _helperFailed, 1);
+            throw new LocalizedMessageException(LocalizationService.T("processor.style_unavailable"));
+        }
 
         var outputPath = Path.Combine(Path.GetTempPath(), "walllift_style_" + Guid.NewGuid().ToString("N") + ".json");
         try
@@ -87,13 +108,29 @@ public sealed class StyleAnalyzer
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeoutCts.CancelAfter(TimeSpan.FromMinutes(StyleTimeoutMinutes));
 
-            var process = Process.Start(psi);
+            Process? process;
+            try
+            {
+                process = Process.Start(psi);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // IMG-01: a launch failure (missing/corrupt helper binary) is
+                // a helper-level problem — it fails for every remaining file,
+                // so it disables the helper and reports one localized reason.
+                Interlocked.Exchange(ref _helperFailed, 1);
+                throw new LocalizedMessageException(
+                    LocalizationService.T("processor.style_unavailable"), ex);
+            }
+
             if (process is null)
             {
                 // AI-06: a launch failure is a helper-level problem — it will
                 // fail for every remaining file, so it disables the helper.
                 Interlocked.Exchange(ref _helperFailed, 1);
-                throw new InvalidOperationException("Failed to start the style analyzer helper.");
+                throw new LocalizedMessageException(
+                    LocalizationService.T("processor.style_unavailable"),
+                    new InvalidOperationException("Failed to start the style analyzer helper."));
             }
 
             using (process)
@@ -110,7 +147,10 @@ public sealed class StyleAnalyzer
                     try { process.Kill(entireProcessTree: true); } catch { }
 
                     // REL-24: observe the reader tasks of the killed process.
-                    try { await Task.WhenAll(stdoutTask, stderrTask); } catch { }
+                    // IMG-07: time-boxed — a descendant that survived the kill
+                    // with the inherited pipe must not hang this helper.
+                    await ImageProcessor.DrainAfterKillAsync(
+                        stdoutTask, stderrTask, DrainTimeout, token);
 
                     // AI-04: a real cancel stays a cancel; the 3-minute timeout
                     // means the helper hung. Treat it as a helper failure (so
@@ -124,8 +164,10 @@ public sealed class StyleAnalyzer
                         "processor.style_timeout", ("minutes", StyleTimeoutMinutes)));
                 }
 
-                var stdout = await stdoutTask;
-                var stderr = await stderrTask;
+                // IMG-07: bounded — a descendant that inherited the helper's
+                // pipe may keep it open long after the helper itself exited.
+                var (stdout, stderr) = await ImageProcessor.ReadPipesAsync(
+                    stdoutTask, stderrTask, DrainTimeout, token);
                 if (process.ExitCode != 0)
                 {
                     // AI-06: a non-zero exit is usually one bad image — fall

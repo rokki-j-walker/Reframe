@@ -187,6 +187,12 @@ public partial class MainWindow : Window
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        // IMG-03: a killed or crashed run skips the per-run %TEMP% cleanup, so
+        // its walllift_ai_* folders and result PNGs pile up. Sweep the stale
+        // ones (older than an hour) in the background; a parallel WallLift
+        // instance keeps its fresh temp entries untouched.
+        _ = Task.Run(() => ImageProcessor.SweepStaleTempFiles(TimeSpan.FromHours(1)));
+
         _initializing = true;
 
         VersionText.Text = "v" + UpdateChecker.CurrentVersion;
@@ -871,23 +877,37 @@ public partial class MainWindow : Window
                     .Where(path => SupportedExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
                     .ToList();
             });
-            long totalBytes = 0;
+
+            // IMG-08: read every header once — the estimate must be based on
+            // the pixels that will be written, not on the compressed source
+            // bytes (a small JPEG can decode into a PNG several times larger).
             long maxSingleBytes = 0;
+            long maxSinglePixels = 0;
+            var estimateInputs = new List<ImageProcessor.EstimateInput>();
             foreach (var file in inputFiles)
             {
                 try
                 {
                     var length = new FileInfo(file).Length;
-                    totalBytes += length;
                     if (length > maxSingleBytes) maxSingleBytes = length;
+
+                    var size = ImageProcessor.TryReadImageSize(file);
+                    var pixels = size is { } s ? (long)s.Width * s.Height : 0;
+                    if (pixels > maxSinglePixels) maxSinglePixels = pixels;
+
+                    estimateInputs.Add(new ImageProcessor.EstimateInput(
+                        file, length, size?.Width ?? 0, size?.Height ?? 0));
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    LogService.Warning($"Cannot measure {file} for the free space check: {ex.Message}");
+                }
             }
 
             // REL-17: estimate the output (format/scale) and the AI temp
             // volume, and check both the result and the %TEMP% drives.
-            var outputNeeded = ImageProcessor.EstimateOutputBytes(
-                totalBytes, settings.UseAi, Math.Max(1, settings.AiScale));
+            var outputNeeded = ImageProcessor.EstimateOutputBytesFromPixels(
+                estimateInputs, settings.OutputFormat, settings.MinWidth, settings.MinHeight);
             if (!HasFreeSpace(resultDir, outputNeeded, out var outputDetail))
             {
                 AppDialog.Show(this,
@@ -900,8 +920,14 @@ public partial class MainWindow : Window
 
             if (settings.UseAi)
             {
-                var tempNeeded = ImageProcessor.EstimateAiTempBytes(
-                    maxSingleBytes, Math.Max(1, settings.AiScale), settings.MaxWorkers);
+                var aiScale = Math.Max(1, settings.AiScale);
+                // IMG-08: the AI temp stage writes decoded PNGs — bound it by
+                // pixels; fall back to the legacy byte-based figure when no
+                // header could be read at all.
+                var tempNeeded = maxSinglePixels > 0
+                    ? ImageProcessor.EstimateAiTempBytesFromPixels(
+                        maxSinglePixels, aiScale, settings.MaxWorkers)
+                    : ImageProcessor.EstimateAiTempBytes(maxSingleBytes, aiScale, settings.MaxWorkers);
                 if (!HasFreeSpace(Path.GetTempPath(), tempNeeded, out var tempDetail))
                 {
                     AppDialog.Show(this,
@@ -916,6 +942,32 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LogService.Error("Free space check failed", ex);
+        }
+
+        // IMG-04: a typo'd min_width (e.g. 25600) projects every file far
+        // past the 200 MP guard, so the batch would fail file by file with
+        // "too_large" instead of one dialog here.
+        try
+        {
+            var sampleFiles = isFiles
+                ? selectedFiles
+                : Directory.EnumerateFiles(sourceFolder)
+                    .Where(path => SupportedExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+                    .ToList();
+            var oversized = FindOversizedTarget(sampleFiles, settings.MinWidth, settings.MinHeight);
+            if (oversized is { } target)
+            {
+                AppDialog.Show(this, LocalizationService.T("settings.dialog.target_too_large",
+                        ("width", target.Width), ("height", target.Height)),
+                    LocalizationService.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            // A failed projection must not block the start — the per-file
+            // MaxPixels guard still applies inside the run.
+            LogService.Error("Target size preflight failed", ex);
         }
 
         // AI preflight.
@@ -1025,6 +1077,39 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(name) || name is "." or "..") return false;
         return name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+    }
+
+    /// <summary>
+    /// IMG-04: projects the target size for the first files of the batch and
+    /// returns the first one that would exceed the pixel budget. A single
+    /// typo in min_width otherwise passes the LoadSettings sanity check (it
+    /// only validates min_width×min_height ≤ MaxPixels in isolation) and then
+    /// fails *every* file of the run with processor.error.too_large.
+    /// Sample-only by design: for folder mode with thousands of files the
+    /// per-file guard still applies, this just fails fast for the common case.
+    /// </summary>
+    internal static (int Width, int Height)? FindOversizedTarget(
+        IEnumerable<string> files, int minWidth, int minHeight, int sampleSize = 2)
+    {
+        foreach (var file in files.Take(sampleSize))
+        {
+            try
+            {
+                var size = ImageProcessor.TryReadImageSize(file);
+                if (size is null) continue;
+
+                var target = ImageProcessor.CalculateNewSize(
+                    size.Value.Width, size.Value.Height, minWidth, minHeight);
+                if ((long)target.Width * target.Height > ImageProcessor.MaxPixels)
+                    return target;
+            }
+            catch (Exception ex)
+            {
+                LogService.Warning($"IMG-04: cannot project the target size of {file}: {ex.Message}");
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

@@ -91,6 +91,112 @@ public sealed class ImageProcessor : IDisposable
         }
     }
 
+    /// <summary>
+    /// IMG-08: one input file of the free-space estimate. The header size is
+    /// read from the file header (not decoded); <c>Width/Height <= 0</c>
+    /// means the header could not be read and only the compressed length is
+    /// known.
+    /// </summary>
+    internal readonly record struct EstimateInput(string Path, long CompressedBytes, int Width, int Height);
+
+    /// <summary>
+    /// IMG-08: upper bound of bytes one stored pixel of an output format can
+    /// take. The lossless formats are bounded by their raw BGRA layout plus
+    /// the per-row filter/padding overhead; JPG/WEBP are lossy and stay below
+    /// the raw size in practice.
+    /// </summary>
+    internal static double OutputBytesPerPixel(string format)
+        => format switch
+        {
+            "jpg" or "webp" => 3.0,
+            _ => 4.2,
+        };
+
+    /// <summary>
+    /// IMG-08: conservative size of everything one input file writes to the
+    /// result folder, computed from <b>pixels</b> instead of the compressed
+    /// source bytes. A small JPEG can decode to megapixels that a PNG/BMP/TIFF
+    /// output stores at ~4 bytes each — the old "compressed × 2" lower bound
+    /// under-estimated that by 2–10× and let a full disk fail mid-batch.
+    /// </summary>
+    internal static long EstimateOneOutputBytes(EstimateInput file, string? selectedFormat, int minWidth, int minHeight)
+    {
+        long pixels;
+        if (file.Width > 0 && file.Height > 0)
+        {
+            var target = CalculateNewSize(file.Width, file.Height, minWidth, minHeight);
+            // The output never has fewer pixels than the copy-if-unchanged
+            // path writes, and never more than the projected target.
+            pixels = Math.Max((long)file.Width * file.Height,
+                (long)target.Width * target.Height);
+        }
+        else
+        {
+            // Header unreadable: fall back to the compressed length with the
+            // worst observed JPEG→PNG expansion, still a bound and not zero.
+            try
+            {
+                checked { return file.CompressedBytes * 4; }
+            }
+            catch (OverflowException)
+            {
+                return long.MaxValue;
+            }
+        }
+
+        long pixelBytes;
+        try
+        {
+            checked { pixelBytes = (long)Math.Ceiling(pixels * OutputBytesPerPixel(ResolveOutputFormat(file.Path, selectedFormat))); }
+        }
+        catch (OverflowException)
+        {
+            pixelBytes = long.MaxValue;
+        }
+
+        // A "keep the original" copy writes the source bytes verbatim; never
+        // budget less than what would actually be copied.
+        return pixelBytes >= file.CompressedBytes ? pixelBytes : file.CompressedBytes;
+    }
+
+    /// <summary>IMG-08: pixel-based batch estimate (see <see cref="EstimateOneOutputBytes"/>).</summary>
+    internal static long EstimateOutputBytesFromPixels(
+        IEnumerable<EstimateInput> files, string? selectedFormat, int minWidth, int minHeight)
+    {
+        long total = 0;
+        foreach (var file in files)
+        {
+            var one = EstimateOneOutputBytes(file, selectedFormat, minWidth, minHeight);
+            total = total >= long.MaxValue - one ? long.MaxValue : total + one;
+        }
+
+        return total;
+    }
+
+    /// <summary>
+    /// IMG-08: AI temp volume from *decoded* pixels — each worker holds an
+    /// input PNG and its scale² output PNG at the same time, both bounded by
+    /// <see cref="OutputBytesPerPixel"/> for png.
+    /// </summary>
+    internal static long EstimateAiTempBytesFromPixels(long maxSinglePixels, int scale, int workers)
+    {
+        if (maxSinglePixels <= 0) return 0;
+        var lanes = Math.Clamp(workers, 1, 64);
+        try
+        {
+            var single = Math.Ceiling(maxSinglePixels * OutputBytesPerPixel("png"));
+            var perLane = single * (1.0 + (double)scale * scale);
+            checked
+            {
+                return (long)perLane * lanes;
+            }
+        }
+        catch (OverflowException)
+        {
+            return long.MaxValue;
+        }
+    }
+
     public string SourceDir { get; }
     public AppSettings Settings { get; }
     public List<string> SelectedFiles { get; }
@@ -109,6 +215,21 @@ public sealed class ImageProcessor : IDisposable
     private readonly HashSet<string> _reservedOutputs = new(StringComparer.OrdinalIgnoreCase);
     private readonly StyleAnalyzer _styleAnalyzer = new();
     private bool _disposed;
+
+    /// <summary>
+    /// IMG-07: how long a single Real-ESRGAN run may take before it is
+    /// killed. An instance property (instead of the <see cref="AiTimeoutMinutes"/>
+    /// constant alone) so tests can exercise the kill path without waiting
+    /// the full five minutes.
+    /// </summary>
+    internal TimeSpan AiTimeout { get; set; } = TimeSpan.FromMinutes(AiTimeoutMinutes);
+
+    /// <summary>
+    /// IMG-07: bound for awaiting the redirected pipe readers after the
+    /// process was killed. A descendant that inherited the pipe can keep it
+    /// open forever, which used to hang the worker for the whole run.
+    /// </summary>
+    internal TimeSpan DrainTimeout { get; set; } = TimeSpan.FromSeconds(15);
 
     public CancellationToken Token => _cts.Token;
     public bool IsPaused => !_pauseEvent.IsSet;
@@ -175,6 +296,92 @@ public sealed class ImageProcessor : IDisposable
         catch (Exception ex)
         {
             LogService.Error("Failed to clean temporary output files", ex);
+        }
+    }
+
+    /// <summary>IMG-03: prefixes of the AI/style temp entries in %TEMP%.</summary>
+    internal static readonly string[] StaleTempPrefixes =
+    {
+        "walllift_ai_",       // per-run AI work folder + walllift_ai_result_*.png
+        "walllift_style_",    // per-run style analyzer *.json
+    };
+
+    /// <summary>
+    /// IMG-03: a Kill()/crash of WallLift skips the <c>finally</c> that removes
+    /// <c>%TEMP%\walllift_ai_<guid>\</c> and its result PNG, so a single
+    /// interrupted run can leave hundreds of MB behind. Startup sweeps entries
+    /// older than <paramref name="minAge"/>; younger entries are left alone —
+    /// a parallel WallLift instance may be using them right now.
+    /// </summary>
+    /// <returns>The number of removed entries (for logging/tests).</returns>
+    internal static int SweepStaleTempFiles(TimeSpan minAge)
+    {
+        var removed = 0;
+        var cutoffUtc = DateTime.UtcNow - minAge;
+        try
+        {
+            var temp = Path.GetTempPath();
+
+            foreach (var dir in Directory.EnumerateDirectories(temp))
+            {
+                var name = Path.GetFileName(dir);
+                if (!StaleTempPrefixes.Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                if (!IsStale(dir, cutoffUtc)) continue;
+
+                try
+                {
+                    Directory.Delete(dir, recursive: true);
+                    removed++;
+                    LogService.Info("IMG-03: removed stale temp folder " + dir);
+                }
+                catch (Exception ex)
+                {
+                    LogService.Warning($"IMG-03: cannot remove stale temp folder {dir}: {ex.Message}");
+                }
+            }
+
+            foreach (var file in Directory.EnumerateFiles(temp))
+            {
+                var name = Path.GetFileName(file);
+                if (!StaleTempPrefixes.Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                if (!IsStale(file, cutoffUtc)) continue;
+
+                try
+                {
+                    File.Delete(file);
+                    removed++;
+                    LogService.Info("IMG-03: removed stale temp file " + file);
+                }
+                catch (Exception ex)
+                {
+                    LogService.Warning($"IMG-03: cannot remove stale temp file {file}: {ex.Message}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("Stale %TEMP% sweep failed", ex);
+        }
+
+        return removed;
+    }
+
+    private static bool IsStale(string path, DateTime cutoffUtc)
+    {
+        try
+        {
+            var utc = Directory.Exists(path)
+                ? Directory.GetLastWriteTimeUtc(path)
+                : File.GetLastWriteTimeUtc(path);
+            return utc <= cutoffUtc;
+        }
+        catch (Exception ex)
+        {
+            // An unreadable timestamp must not delete anything.
+            LogService.Warning($"IMG-03: no timestamp for {path}: {ex.Message}");
+            return false;
         }
     }
 
@@ -746,9 +953,14 @@ public sealed class ImageProcessor : IDisposable
         return (int)Math.Ceiling(value);
     }
 
-    private string GetOutputFormat(string sourceFile)
+    private string GetOutputFormat(string sourceFile) => ResolveOutputFormat(sourceFile, Settings.OutputFormat);
+
+    /// <summary>IMG-08: extracted from the instance method so the free-space
+    /// preflight can resolve the output format of a file (see
+    /// <see cref="EstimateOneOutputBytes"/>).</summary>
+    internal static string ResolveOutputFormat(string sourceFile, string? selectedFormat)
     {
-        var selected = (Settings.OutputFormat ?? "jpg").ToLowerInvariant();
+        var selected = (selectedFormat ?? "jpg").ToLowerInvariant();
         if (selected == "keep")
         {
             var sourceFormat = Path.GetExtension(sourceFile).ToLowerInvariant().TrimStart('.');
@@ -824,11 +1036,34 @@ public sealed class ImageProcessor : IDisposable
             }
 
             Token.ThrowIfCancellationRequested();
-            File.Move(temp, destination, true);
+            MoveIntoPlace(temp, destination);
         }
         finally
         {
             TryDelete(temp);
+        }
+    }
+
+    /// <summary>
+    /// IMG-06: an atomic rename into the result folder that honours
+    /// <see cref="AppSettings.OverwriteFiles"/>. The reservation in
+    /// <see cref="ReserveOutputPath"/> only checked at its own moment; an
+    /// external actor may create the file while the resize/encode runs. With
+    /// OverwriteFiles=false that file must survive: the move fails with a
+    /// localized per-file error instead of silently replacing it (TOCTOU).
+    /// Inside a run the name is already guarded by _reservedOutputs, so the
+    /// failure can only come from outside.
+    /// </summary>
+    private void MoveIntoPlace(string temp, string destination)
+    {
+        try
+        {
+            File.Move(temp, destination, Settings.OverwriteFiles);
+        }
+        catch (IOException ex) when (!Settings.OverwriteFiles && File.Exists(destination))
+        {
+            throw new LocalizedMessageException(
+                LocalizationService.T("processor.error.output_conflict", ("path", destination)), ex);
         }
     }
 
@@ -873,7 +1108,7 @@ public sealed class ImageProcessor : IDisposable
                 using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                     data.SaveTo(stream);
                 Token.ThrowIfCancellationRequested();
-                File.Move(temp, path, true);
+                MoveIntoPlace(temp, path);
             }
             finally
             {
@@ -947,7 +1182,7 @@ public sealed class ImageProcessor : IDisposable
             using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                 encoder.Save(stream);
             Token.ThrowIfCancellationRequested();
-            File.Move(temp, path, true);
+            MoveIntoPlace(temp, path);
         }
         finally
         {
@@ -986,7 +1221,7 @@ public sealed class ImageProcessor : IDisposable
             using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                 encoder.Save(stream);
             Token.ThrowIfCancellationRequested();
-            File.Move(temp, path, true);
+            MoveIntoPlace(temp, path);
         }
         finally
         {
@@ -999,6 +1234,9 @@ public sealed class ImageProcessor : IDisposable
         SKBitmap? bitmap = null;
         var origin = SKEncodedOrigin.TopLeft;
         var originKnown = false;
+        // IMG-05: header dimensions recorded by the codec path, so the
+        // fallback decoders can be guarded without reading the file twice.
+        (int Width, int Height)? headerSize = null;
 
         try
         {
@@ -1008,6 +1246,7 @@ public sealed class ImageProcessor : IDisposable
             {
                 origin = codec.EncodedOrigin;
                 originKnown = true;
+                headerSize = (codec.Info.Width, codec.Info.Height);
                 var info = new SKImageInfo(codec.Info.Width, codec.Info.Height,
                     SKColorType.Bgra8888, SKAlphaType.Premul);
                 if ((long)info.Width * info.Height > MaxPixels)
@@ -1034,6 +1273,17 @@ public sealed class ImageProcessor : IDisposable
 
         if (bitmap is null)
         {
+            // IMG-05: the fallback decoders used to allocate their full
+            // buffers first and only then check MaxPixels — decide from the
+            // header (codec header when known, else a cheap re-read) before
+            // any decoder touches a pixel.
+            var probe = headerSize is { } known
+                ? known
+                : TryReadImageSize(file);
+            if (probe is { } size && (long)size.Width * size.Height > MaxPixels)
+                throw new LocalizedMessageException(LocalizationService.T("processor.error.too_large",
+                    ("width", size.Width), ("height", size.Height)));
+
             // FUN-26: SKBitmap.Decode ignores EXIF (it re-uses the codec
             // above, whose origin we already know); only the pure WPF
             // fallback needs its orientation read from the metadata.
@@ -1101,23 +1351,60 @@ public sealed class ImageProcessor : IDisposable
         try
         {
             using var stream = File.OpenRead(file);
+            // IMG-05: BitmapCacheOption.None keeps the frame lazy (pixels are
+            // decoded on demand from the still-open stream), so the MaxPixels
+            // decision below runs before WPF allocates a full pixel buffer —
+            // OnLoad decoded everything during Create, up to many GB.
             var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat,
-                BitmapCacheOption.OnLoad);
+                BitmapCacheOption.None);
             var frame = decoder.Frames[0];
             // FUN-26: the WPF fallback used to drop the EXIF orientation,
             // leaving such photos in their raw (rotated) pixel layout.
             var origin = ReadWpfOrientation(frame);
-            var converted = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
-            var width = converted.PixelWidth;
-            var height = converted.PixelHeight;
+            var width = frame.PixelWidth;
+            var height = frame.PixelHeight;
+            // IMG-05: guard from the header — before FormatConvertedBitmap,
+            // before CopyPixels, before any byte[] exists.
+            if ((long)width * height > MaxPixels)
+                throw new LocalizedMessageException(LocalizationService.T("processor.error.too_large",
+                    ("width", width), ("height", height)));
+
+            // IMG-05: stride * height was an int multiplication that wrapped
+            // negative above ~536 MP; OverflowException was then swallowed by
+            // the catch below and reported as a plain "Cannot decode".
+            long byteCount;
+            try
+            {
+                checked
+                {
+                    var strideLong = (long)width * 4;
+                    byteCount = strideLong * height;
+                }
+            }
+            catch (OverflowException)
+            {
+                byteCount = long.MaxValue;
+            }
+
+            if (byteCount > int.MaxValue)
+                throw new LocalizedMessageException(LocalizationService.T("processor.error.too_large",
+                    ("width", width), ("height", height)));
+
             var stride = width * 4;
-            var pixels = new byte[stride * height];
+            var converted = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+            var pixels = new byte[(int)byteCount];
             converted.CopyPixels(pixels, stride, 0);
 
             var bitmap = new SKBitmap(new SKImageInfo(width, height,
                 SKColorType.Bgra8888, SKAlphaType.Premul));
             Marshal.Copy(pixels, 0, bitmap.GetPixels(), pixels.Length);
             return (bitmap, origin);
+        }
+        catch (LocalizedMessageException)
+        {
+            // IMG-05: the MaxPixels rejection must reach the caller instead of
+            // being turned into a wrong "Cannot decode the image".
+            throw;
         }
         catch (Exception ex)
         {
@@ -1268,17 +1555,21 @@ public sealed class ImageProcessor : IDisposable
 
             if (!File.Exists(outputFromAi) || new FileInfo(outputFromAi).Length == 0)
             {
-                // LOC-06: the multi-KB cmd/stdout/stderr dump is the *detail*
-                // (tooltip/report/log); the summary stays one short line.
+                // IMG-02: the output file is really missing/empty — that is the
+                // "did not create an output file" case. LOC-06: the multi-KB
+                // cmd/stdout/stderr dump is the *detail* (tooltip/report/log);
+                // the summary stays one short line.
                 throw new LocalizedMessageException(
-                    LocalizationService.T("processor.realesrgan_failed_short"),
-                    new InvalidOperationException(LocalizationService.T("processor.realesrgan_failed",
+                    LocalizationService.T("processor.realesrgan_no_output_short"),
+                    new InvalidOperationException(LocalizationService.T("processor.realesrgan_no_output",
                         ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr))));
             }
 
+            // IMG-02: the tool produced a non-empty file yet every attempt
+            // failed (exit != 0) — the run failed, not the output.
             throw new LocalizedMessageException(
-                LocalizationService.T("processor.realesrgan_no_output_short"),
-                new InvalidOperationException(LocalizationService.T("processor.realesrgan_no_output",
+                LocalizationService.T("processor.realesrgan_failed_short"),
+                new InvalidOperationException(LocalizationService.T("processor.realesrgan_failed",
                     ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr))));
         }
         finally
@@ -1401,7 +1692,7 @@ public sealed class ImageProcessor : IDisposable
         var stderrTask = process.StandardError.ReadToEndAsync(Token);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(AiTimeoutMinutes));
+        timeout.CancelAfter(AiTimeout);
         try
         {
             await process.WaitForExitAsync(timeout.Token);
@@ -1412,7 +1703,10 @@ public sealed class ImageProcessor : IDisposable
 
             // REL-24: observe the reader tasks of the killed process so the
             // abandoned ReadToEndAsync cannot raise an unobserved exception.
-            try { await Task.WhenAll(stdoutTask, stderrTask); } catch { }
+            // IMG-07: ...but with a bound — a descendant that survived the
+            // tree kill and inherited the pipe would hang this worker (and the
+            // whole run at MaxWorkers=1) forever.
+            await DrainAfterKillAsync(stdoutTask, stderrTask, DrainTimeout, Token);
 
             // AI-04: a real user cancel must stay a cancel (the file is
             // dropped on purpose), while the 5-minute timeout is an error —
@@ -1424,8 +1718,9 @@ public sealed class ImageProcessor : IDisposable
                 "processor.error.ai_timeout", ("minutes", AiTimeoutMinutes)));
         }
 
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
+        // IMG-07: the tool exited, but a surviving descendant may still hold
+        // the write end of its pipes — never await those readers unbounded.
+        var (stdout, stderr) = await ReadPipesAsync(stdoutTask, stderrTask, DrainTimeout, Token);
         if (Token.IsCancellationRequested)
             throw new OperationCanceledException(Token);
 
@@ -1433,6 +1728,77 @@ public sealed class ImageProcessor : IDisposable
                  new FileInfo(outputFromAi).Length > 0;
         return (ok, stdout, stderr, commandLine);
     }
+
+    /// <summary>
+    /// IMG-07: time-boxed drain of the pipe readers of a killed process (shared
+    /// with <see cref="StyleAnalyzer"/>). The readers are always left observed
+    /// (REL-24) even when the drain times out and the tasks are abandoned.
+    /// </summary>
+    internal static async Task DrainAfterKillAsync(
+        Task stdoutTask, Task stderrTask, TimeSpan timeout, CancellationToken token)
+    {
+        var drain = Task.WhenAll(stdoutTask, stderrTask);
+        try
+        {
+            await drain.WaitAsync(timeout, token);
+        }
+        catch (TimeoutException)
+        {
+            LogService.Warning(
+                $"Pipe readers still pending {timeout.TotalSeconds:0.#}s after the process was killed; abandoning them (IMG-07)");
+            ObserveLater(drain);
+        }
+        catch (OperationCanceledException)
+        {
+            // A user cancel abandons the readers too; keep them observed.
+            ObserveLater(drain);
+        }
+        catch (Exception ex)
+        {
+            // A broken pipe is expected after a kill — the await observed it.
+            LogService.Warning("Pipe reader drain failed: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// IMG-07: bounded await of both pipe readers of a process that already
+    /// exited (shared with <see cref="StyleAnalyzer"/>). Returns empty strings
+    /// when a surviving descendant keeps the pipe open past
+    /// <paramref name="timeout"/> — stdout/stderr are only diagnostics, and
+    /// the caller still has the exit code and the output file to judge the run.
+    /// </summary>
+    internal static async Task<(string Stdout, string Stderr)> ReadPipesAsync(
+        Task<string> stdoutTask, Task<string> stderrTask, TimeSpan timeout, CancellationToken token)
+    {
+        var both = Task.WhenAll(stdoutTask, stderrTask);
+        try
+        {
+            await both.WaitAsync(timeout, token);
+            return (stdoutTask.Result, stderrTask.Result);
+        }
+        catch (TimeoutException)
+        {
+            LogService.Warning(
+                $"Pipe readers still pending {timeout.TotalSeconds:0.#}s after the process exited; abandoning them (IMG-07)");
+            ObserveLater(both);
+            return ("", "");
+        }
+        catch (OperationCanceledException)
+        {
+            ObserveLater(both);
+            throw;
+        }
+    }
+
+    /// <summary>IMG-07: attach a continuation that touches
+    /// <see cref="Task.Exception"/> so an abandoned reader task can never
+    /// surface as an unobserved task exception.</summary>
+    internal static void ObserveLater(Task task)
+        => task.ContinueWith(
+            static abandoned => _ = abandoned.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 
     private readonly record struct AiAttempt(int Gpu, int Tile, string Threads);
 
