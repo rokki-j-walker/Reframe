@@ -57,6 +57,15 @@ public partial class MainWindow : Window
             ApplyWorkAreaLimits(force: true);
         };
         PreviewKeyDown += MainWindow_PreviewKeyDown;
+
+        // REG-11: while the inline AI panel verifies or downloads, a run must
+        // not start — the window would hide under a task that keeps going and
+        // its result dialog would appear over a hidden owner.
+        AiInlinePanel.BusyChanged += (_, busy) =>
+        {
+            if (_busy) return;
+            if (StartButton is not null) StartButton.IsEnabled = !busy;
+        };
     }
 
     public void ApplyExternalArguments(string[] args)
@@ -237,6 +246,13 @@ public partial class MainWindow : Window
         _initializing = false;
         UpdateContentWidth();
         UpdateResponsiveLayout();
+
+        // A11Y-02: activation used to leave focus on the language combo in the
+        // title bar, so the first Tab walked Design -> Update -> Min -> Max ->
+        // Close before reaching any content. Start in the source path instead:
+        // Tab continues into the content, Shift+Tab walks back to Close, F1
+        // still opens the shortcut list.
+        FolderBox?.Focus();
 
         // FUN-28: now that the saved folder/mode are in place, apply the
         // activation arguments that arrived before Loaded.
@@ -696,6 +712,11 @@ public partial class MainWindow : Window
         // second run while the first was still awaiting, producing two
         // ProgressWindows writing into the same folder.
         if (_busy) return;
+
+        // REG-11: the inline AI panel may be mid-verify/mid-download (the
+        // keyboard shortcut reaches here even with the button disabled).
+        if (AiInlinePanel is { IsBusy: true }) return;
+
         _busy = true;
         if (StartButton is not null) StartButton.IsEnabled = false;
 

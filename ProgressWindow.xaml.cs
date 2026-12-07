@@ -120,8 +120,11 @@ public partial class ProgressWindow : Window
         if (total <= 0 || total > 3) return;
         if (WindowState != WindowState.Normal) return;
 
-        _normalMinHeight = 360;
-        MinHeight = Math.Min(360, Height);
+        // VIS-32: FitToWorkArea may already have relaxed MinHeight below the
+        // 360 design value on a small work area — raising it back would push
+        // the expanded window past the bottom edge.
+        _normalMinHeight = Math.Min(360, MinHeight);
+        MinHeight = Math.Min(_normalMinHeight, Height);
         Height = Math.Min(420, Height);
         _normalHeight = Height;
         UpdateContentWidth();
@@ -144,10 +147,16 @@ public partial class ProgressWindow : Window
             {
                 if (_closed) return;
                 _finished = true;
-                StateText.Text = LocalizationService.T("progress.finished_errors", ("count", 1));
+                // VIS-31: the counters never arrived (the event did not fire),
+                // so "finished with errors: 1" contradicted the header that
+                // still reads 0. Report the failure without a count.
+                StateText.Text = LocalizationService.T("progress.failed");
                 CompactStateText.Text = StateText.Text;
                 ResultPathText.Text = LocalizationService.T("progress.result", ("path", _processor.ResultDir));
                 ResultPathText.ToolTip = _processor.ResultDir;
+                ErrorReportText.Text = LocalizationService.T("progress.failed");
+                ErrorReportText.ToolTip = LogService.LogDir;
+                ErrorReportText.Visibility = Visibility.Visible;
                 // VIS-22: the failure path must reach the same end state as
                 // OnFinished — including the compact layout, where Pause/Cancel
                 // used to stay enabled and the Close button never appeared.
@@ -197,8 +206,16 @@ public partial class ProgressWindow : Window
     private static void AddItem(ListBox list, string file)
     {
         if (list.Items.Count >= 2000) return;
-        list.Items.Add(file);
-        if (ShouldScroll(list.Items.Count)) list.ScrollIntoView(file);
+        // VIS-30: four columns leave ~170 px per cell, so the full path must
+        // be readable on hover — the same rule AddError/AddAiFallback follow.
+        var item = new ListBoxItem
+        {
+            Content = file,
+            ToolTip = file,
+            Padding = new Thickness(4, 2, 4, 2),
+        };
+        list.Items.Add(item);
+        if (ShouldScroll(list.Items.Count)) list.ScrollIntoView(item);
     }
 
     private void AddError(string file, string summary, string detail)

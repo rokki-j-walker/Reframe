@@ -132,7 +132,8 @@
                                     Content="{loc:Loc common.cancel}"
                                     AutomationProperties.Name="{loc:Loc common.cancel}" />
                         </Grid>
-                        <ProgressBar x:Name="DownloadProgressBar" Height="8" Minimum="0" Maximum="100" />
+                        <ProgressBar x:Name="DownloadProgressBar" Height="8" Minimum="0" Maximum="100"
+                                     AutomationProperties.Name="{loc:Loc assets.bar.download}" />
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>

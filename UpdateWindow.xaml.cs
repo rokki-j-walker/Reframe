@@ -56,7 +56,7 @@ public partial class UpdateWindow : Window
             }
 
             if (_update.Size > 0)
-                LatestVersionText.Text += " · " + FormatSize(_update.Size);
+                LatestVersionText.Text += " · " + SizeFormatter.Format(_update.Size);
 
             if (!string.IsNullOrWhiteSpace(_update.ReleaseNotes))
             {
@@ -293,12 +293,5 @@ public partial class UpdateWindow : Window
         foreach (var c in Path.GetInvalidFileNameChars())
             value = value.Replace(c, '_');
         return value;
-    }
-
-    private static string FormatSize(long bytes)
-    {
-        if (bytes >= 1024L * 1024 * 1024)
-            return (bytes / (1024.0 * 1024 * 1024)).ToString("0.0") + " GB";
-        return (bytes / (1024.0 * 1024)).ToString("0") + " MB";
     }
 }

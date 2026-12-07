@@ -77,8 +77,10 @@
                     <TextBlock x:Name="CurrentText" Grid.Column="1" Style="{StaticResource HintText}"
                                HorizontalAlignment="Right" />
                 </Grid>
-                <ProgressBar x:Name="TotalBar" Height="10" Margin="0,6,0,0" Minimum="0" Maximum="100" />
-                <ProgressBar x:Name="CurrentBar" Height="8" Margin="0,4,0,0" Minimum="0" Maximum="100" />
+                <ProgressBar x:Name="TotalBar" Height="10" Margin="0,6,0,0" Minimum="0" Maximum="100"
+                             AutomationProperties.Name="{loc:Loc progress.bar.total}" />
+                <ProgressBar x:Name="CurrentBar" Height="8" Margin="0,4,0,0" Minimum="0" Maximum="100"
+                             AutomationProperties.Name="{loc:Loc progress.bar.current}" />
             </StackPanel>
 
             <Grid Grid.Row="2" Margin="0,0,0,16">
@@ -162,7 +164,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <!-- VIS-25: this hint was an empty, never-updated element. -->
-                <TextBlock x:Name="PauseHint" Style="{StaticResource HintText}" VerticalAlignment="Center"
+                <TextBlock Style="{StaticResource HintText}" VerticalAlignment="Center"
                            Text="{loc:Loc progress.pause_hint}" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
                     <!-- VIS-24: focusable so the compact mode is reachable by keyboard/screen reader. -->
@@ -193,6 +195,7 @@
                        TextTrimming="CharacterEllipsis"
                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
             <ProgressBar x:Name="CompactBar" Grid.Row="1" Height="8" Minimum="0" Maximum="100"
+                         AutomationProperties.Name="{loc:Loc progress.bar.total}"
                          VerticalAlignment="Center" />
             <Grid Grid.Row="2" Margin="0,4,0,0">
                 <Grid.ColumnDefinitions>

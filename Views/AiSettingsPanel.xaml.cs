@@ -23,12 +23,55 @@ public partial class AiSettingsPanel : UserControl
     public AiSettingsPanel()
     {
         InitializeComponent();
+        // LOC-13: the three status lines are painted imperatively (they are
+        // not loc:Loc bindings), so they have to be re-rendered when the
+        // language pack swaps while this panel is on screen.
+        Loaded += (_, _) =>
+        {
+            if (_languageHooked) return;
+            _languageHooked = true;
+            LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+        };
         Unloaded += (_, _) =>
         {
+            // LOC-13 AC: after Unloaded there must be no subscription left.
+            if (_languageHooked)
+            {
+                _languageHooked = false;
+                LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+            }
             _closed = true;
             _downloadCts?.Cancel();
             _verifyCts?.Cancel();
         };
+    }
+
+    private bool _languageHooked;
+
+    private void OnLanguageChanged()
+    {
+        if (_closed || AssetStatusText is null || ExePathBox is null) return;
+
+        // The validation line holds an already-translated sentence with no
+        // stored key — drop it rather than keep it in the old language.
+        if (ValidationText is not null) ValidationText.Text = "";
+
+        if (_downloadStatusKey.Length > 0 && DownloadStatusText is not null)
+            DownloadStatusText.Text = LocalizationService.T(_downloadStatusKey, _downloadStatusArgs);
+
+        RefreshAssetStatus();
+    }
+
+    /// <summary>Last download/verify status, remembered so LOC-13 can re-render it.</summary>
+    private string _downloadStatusKey = "";
+    private (string Key, object? Value)[] _downloadStatusArgs = Array.Empty<(string, object?)>();
+
+    private void SetDownloadStatus(string key, params (string Key, object? Value)[] args)
+    {
+        _downloadStatusKey = key;
+        _downloadStatusArgs = args;
+        if (DownloadStatusText is not null)
+            DownloadStatusText.Text = LocalizationService.T(key, args);
     }
 
     public bool IsInline
@@ -59,6 +102,12 @@ public partial class AiSettingsPanel : UserControl
     public event EventHandler? Saved;
     public event EventHandler? Cancelled;
 
+    /// <summary>REG-11: true while a Verify/Download is running.</summary>
+    public bool IsBusy { get; private set; }
+
+    /// <summary>REG-11: raised whenever <see cref="IsBusy"/> changes.</summary>
+    public event EventHandler<bool>? BusyChanged;
+
     public AppSettings Result => _draft;
 
     public void LoadSettings(AppSettings settings)
@@ -86,6 +135,8 @@ public partial class AiSettingsPanel : UserControl
 
         var gpus = GpuService.GetOptions().ToList();
         if (!gpus.Any(g => g.Index == _draft.AiGpuId))
+            // LOC-12: "GPU <id>" is a technical identifier for an adapter the
+            // system could not name — deliberately not localized.
             gpus.Add(new GpuOption { Index = _draft.AiGpuId, Name = $"GPU {_draft.AiGpuId}" });
         GpuCombo.ItemsSource = gpus;
         GpuCombo.SelectedItem = gpus.First(g => g.Index == _draft.AiGpuId);
@@ -143,7 +194,11 @@ public partial class AiSettingsPanel : UserControl
         var dialog = new OpenFileDialog
         {
             Title = LocalizationService.T("settings.dialog.choose_exe"),
-            Filter = "Real-ESRGAN|realesrgan-ncnn-vulkan.exe|EXE|*.exe",
+            // LOC-12: the second category is user-facing and must follow the
+            // language pack ("Файлы EXE" in ru); "Real-ESRGAN" is a product
+            // name and stays as is.
+            Filter = "Real-ESRGAN|realesrgan-ncnn-vulkan.exe|" +
+                    LocalizationService.T("settings.dialog.exe_files") + "|*.exe",
             CheckFileExists = true,
         };
         var owner = OwnerWindow;
@@ -168,7 +223,7 @@ public partial class AiSettingsPanel : UserControl
         DownloadPanel.Visibility = Visibility.Visible;
         CancelVerifyButton.Visibility = Visibility.Visible;
         DownloadProgressBar.Value = 0;
-        DownloadStatusText.Text = LocalizationService.T("ai.verifying");
+        SetDownloadStatus("ai.verifying");
 
         try
         {
@@ -176,8 +231,7 @@ public partial class AiSettingsPanel : UserControl
             {
                 if (_closed) return;
                 // Total is unknown up front: show a file counter instead.
-                DownloadStatusText.Text = LocalizationService.T("ai.verifying_progress",
-                    ("count", p.Done));
+                SetDownloadStatus("ai.verifying_progress", ("count", p.Done));
             });
 
             var report = await Task.Run(
@@ -187,7 +241,7 @@ public partial class AiSettingsPanel : UserControl
                 token);
             if (_closed) return;
 
-            DownloadStatusText.Text = LocalizationService.T("ai.verify_done");
+            SetDownloadStatus("ai.verify_done");
             var details = string.Join(Environment.NewLine, report.Messages);
             var message = LocalizationService.T(report.Ok ? "assets.verify.ok" : "assets.verify.problems");
             var title = LocalizationService.T("assets.verify.title");
@@ -196,14 +250,14 @@ public partial class AiSettingsPanel : UserControl
         }
         catch (OperationCanceledException)
         {
-            if (!_closed) DownloadStatusText.Text = LocalizationService.T("ai.verify_cancelled");
+            if (!_closed) SetDownloadStatus("ai.verify_cancelled");
         }
         catch (Exception ex)
         {
             LogService.Error("AI assets verification failed", ex);
             if (!_closed)
             {
-                DownloadStatusText.Text = LocalizationService.T("ai.verify_failed");
+                SetDownloadStatus("ai.verify_failed");
                 AppDialog.Show(OwnerWindow,
                     LocalizationService.T("assets.download.failed", ("error", ErrorLocalizer.Describe(ex))),
                     LocalizationService.T("common.error"), MessageBoxButton.OK,
@@ -225,7 +279,7 @@ public partial class AiSettingsPanel : UserControl
     private void CancelVerify_Click(object sender, RoutedEventArgs e)
     {
         _verifyCts?.Cancel();
-        DownloadStatusText.Text = LocalizationService.T("ai.verify_cancelling");
+        SetDownloadStatus("ai.verify_cancelling");
     }
 
     private async void Download_Click(object sender, RoutedEventArgs e)
@@ -240,7 +294,7 @@ public partial class AiSettingsPanel : UserControl
         SetBusy(true);
         DownloadPanel.Visibility = Visibility.Visible;
         DownloadProgressBar.Value = 0;
-        DownloadStatusText.Text = LocalizationService.T("ai.verifying");
+        SetDownloadStatus("ai.verifying");
 
         try
         {
@@ -264,7 +318,7 @@ public partial class AiSettingsPanel : UserControl
             }
 
             var size = (needReal ? 120_000_000L : 0) + (needStyle ? 200_000_000L + AiAssetsService.ClipDownloadSize : 0);
-            var text = LocalizationService.T("ai.download_confirm", ("size", FormatSize(size)));
+            var text = LocalizationService.T("ai.download_confirm", ("size", SizeFormatter.Format(size)));
             var title = LocalizationService.T("assets.ai_components.title");
             var answer = AppDialog.Show(OwnerWindow, text, title, MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
@@ -272,14 +326,14 @@ public partial class AiSettingsPanel : UserControl
 
             _downloadCts = new CancellationTokenSource();
             DownloadProgressBar.Value = 0;
-            DownloadStatusText.Text = LocalizationService.T("assets.download.starting");
+            SetDownloadStatus("assets.download.starting");
 
             var progress = new Progress<AssetProgress>(p =>
             {
                 if (_closed) return;
                 var percent = p.Total > 0 ? (int)Math.Clamp(p.Done * 100 / p.Total, 0, 100) : 0;
                 DownloadProgressBar.Value = percent;
-                DownloadStatusText.Text = LocalizationService.T("ai.downloading", ("percent", percent));
+                SetDownloadStatus("ai.downloading", ("percent", percent));
             });
 
             var repaired = await AiAssetsService.DownloadMissingAsync(includeStyle, progress, _downloadCts.Token);
@@ -302,7 +356,7 @@ public partial class AiSettingsPanel : UserControl
         }
         catch (OperationCanceledException)
         {
-            if (!_closed) DownloadStatusText.Text = LocalizationService.T("assets.download.cancelled");
+            if (!_closed) SetDownloadStatus("assets.download.cancelled");
         }
         catch (Exception ex)
         {
@@ -333,6 +387,11 @@ public partial class AiSettingsPanel : UserControl
 
     private void SetBusy(bool busy)
     {
+        // REG-11: tell the owner so Start can be disabled too — a run started
+        // mid-download would hide the window under a task that keeps going.
+        IsBusy = busy;
+        BusyChanged?.Invoke(this, busy);
+
         VerifyButton.IsEnabled = !busy;
         DownloadButton.IsEnabled = !busy;
         ModelCombo.IsEnabled = !busy;
@@ -343,13 +402,6 @@ public partial class AiSettingsPanel : UserControl
         TileCombo.IsEnabled = !busy;
         ThreadCombo.IsEnabled = !busy;
         CooldownCombo.IsEnabled = !busy;
-    }
-
-    private static string FormatSize(long bytes)
-    {
-        if (bytes >= 1024L * 1024 * 1024)
-            return (bytes / (1024.0 * 1024 * 1024)).ToString("0.0", CultureInfo.InvariantCulture) + " GB";
-        return (bytes / (1024.0 * 1024)).ToString("0", CultureInfo.InvariantCulture) + " MB";
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
