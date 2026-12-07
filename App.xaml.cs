@@ -100,6 +100,14 @@ public partial class App : System.Windows.Application
         ShutdownMode = ShutdownMode.OnMainWindowClose;
         _mainWindowReady = true;
 
+        // FUN-29: the cold-started instance must honour its own command line.
+        // Previously e.Args was only ever forwarded to a *running* instance
+        // through the pipe, so `WallLift.exe "D:\Photos"` on a cold start was
+        // silently ignored. Apply it before the pending pipe activation: that
+        // one arrived later in time, so on a conflict the newer intent wins.
+        if (e.Args.Length > 0)
+            window.ApplyExternalArguments(e.Args);
+
         // REL-28: an activation that arrived while the window did not exist
         // yet (first-launch dialog) is applied now.
         if (_pendingActivation is { } pending)

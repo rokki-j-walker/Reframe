@@ -74,32 +74,61 @@ public partial class MainWindow : Window
 
         // FUN-28: MainWindow_Loaded writes the saved folder/mode and would
         // overwrite arguments that land before it runs — buffer them and
-        // apply after Loaded instead.
+        // apply after Loaded instead. FUN-29: a cold-start command line and a
+        // pipe activation may both arrive before Loaded, so append instead of
+        // overwriting — dropping either one would lose the user's intent.
         if (!IsLoaded)
         {
-            _pendingExternalArguments = args;
+            _pendingExternalArguments = _pendingExternalArguments is { } buffered
+                ? buffered.Concat(args).ToArray()
+                : args;
             return;
         }
 
         ApplyArgumentsCore(args);
     }
 
-    private void ApplyArgumentsCore(string[] args)
+    /// <summary>
+    /// One argument that resolved to something on disk (FUN-29).
+    /// </summary>
+    public sealed record ExternalArgument(string Path, bool IsFile);
+
+    /// <summary>
+    /// Pure, UI-free part of the argument handling: keeps the arguments that
+    /// point at an existing folder or file, in the order they were given, and
+    /// ignores everything else. Extracted so FUN-29 can be covered by tests
+    /// that never create a window.
+    /// </summary>
+    public static IReadOnlyList<ExternalArgument> ResolveExternalArguments(IEnumerable<string> args)
     {
+        var resolved = new List<ExternalArgument>();
         foreach (var raw in args)
         {
             var path = raw.Trim().Trim('"');
             if (Directory.Exists(path))
-            {
-                FolderBox.Text = path;
-                FolderModeRadio.IsChecked = true;
-            }
+                resolved.Add(new ExternalArgument(path, IsFile: false));
             else if (File.Exists(path))
+                resolved.Add(new ExternalArgument(path, IsFile: true));
+        }
+
+        return resolved;
+    }
+
+    private void ApplyArgumentsCore(string[] args)
+    {
+        foreach (var argument in ResolveExternalArguments(args))
+        {
+            if (argument.IsFile)
             {
-                if (!_selectedFiles.Contains(path, StringComparer.OrdinalIgnoreCase))
-                    _selectedFiles.Add(path);
+                if (!_selectedFiles.Contains(argument.Path, StringComparer.OrdinalIgnoreCase))
+                    _selectedFiles.Add(argument.Path);
                 FilesModeRadio.IsChecked = true;
                 RefreshFilesCount();
+            }
+            else
+            {
+                FolderBox.Text = argument.Path;
+                FolderModeRadio.IsChecked = true;
             }
         }
     }
