@@ -19,18 +19,26 @@
 #>
 param(
     [string]$Exe,
-    [int]$Screen = 2
+    [int]$Screen = 2,
+    # Optional evidence screenshot of the window right after the cold-start
+    # check (PrintWindow works even when the window is covered).
+    [string]$ShotPath
 )
 
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class ColdStart {
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, int flags);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
 }
 '@
 
@@ -101,6 +109,29 @@ function Close-WallLift($p) {
     throw "Window did not close gracefully within 20 s."
 }
 
+function Save-WindowShot([IntPtr]$hWnd, [string]$path) {
+    $r = New-Object ColdStart+RECT
+    if (-not [ColdStart]::GetWindowRect($hWnd, [ref]$r)) { return $false }
+    $w = $r.Right - $r.Left
+    $h = $r.Bottom - $r.Top
+    if ($w -le 0 -or $h -le 0) { return $false }
+
+    $bmp = New-Object System.Drawing.Bitmap($w, $h)
+    try {
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $hdc = $g.GetHdc()
+        [ColdStart]::PrintWindow($hWnd, $hdc, 2) | Out-Null
+        $g.ReleaseHdc($hdc)
+        $g.Dispose()
+        $dir = Split-Path $path -Parent
+        if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+        Write-Host "PASS: screenshot -> $path"
+        return $true
+    }
+    finally { $bmp.Dispose() }
+}
+
 function Get-LastFolder {
     $json = Get-Content $settingsFile -Raw | ConvertFrom-Json
     return [string]$json.last_folder
@@ -126,6 +157,11 @@ try {
 
     # --- A. cold start with a folder argument ---
     $a = Start-WallLift @($folderA)
+    if ($ShotPath) {
+        if (-not (Save-WindowShot $a.MainWindowHandle $ShotPath)) {
+            throw "Could not capture the window for '$ShotPath'."
+        }
+    }
     Close-WallLift $a
     Assert-LastFolder $folderA "cold start applied its own command line"
 
