@@ -30,14 +30,16 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $testProject = Join-Path $root "WallLift.Tests\WallLift.Tests.csproj"
 
-# Per-class line-coverage thresholds. Each value is the measured baseline of
-# 2026-12-08 (the day the gate was introduced) rounded down — the point of a
-# gate is to never go back, so raise them as suites grow:
-#   SettingsStorage 76.6%, SingleInstanceService 100%, LogService 48.0%.
+# Per-class line-coverage thresholds. Each value is a measured baseline
+# rounded down — the point of a gate is to never go back, so raise them as
+# suites grow:
+#   2026-12-08 (gate introduced):  SettingsStorage 76.6%, SingleInstance 100%,
+#                                  LogService 48.0%
+#   2026-12-08 (after LogServiceTests landed with REL-33/34): LogService 71.7%
 $targets = [ordered]@{
     "WallLift.Services.SettingsStorage"      = 0.70
     "WallLift.Services.SingleInstanceService" = 0.90
-    "WallLift.Services.LogService"           = 0.45
+    "WallLift.Services.LogService"           = 0.65
 }
 
 if (-not $ResultsDir) {
