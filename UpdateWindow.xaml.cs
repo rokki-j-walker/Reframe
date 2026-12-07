@@ -193,15 +193,18 @@ public partial class UpdateWindow : Window
         }
     }
 
-    private void Launch_Click(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// SEC-10/SEC-15: re-hash and re-validate the installer on disk. Called
+    /// once before the confirmation dialog (fail fast) and again *after* it,
+    /// immediately before <c>Process.Start</c> — the dialog is modal and can
+    /// stay open indefinitely, so a check performed before it proves nothing
+    /// about the file that is actually launched.
+    /// </summary>
+    /// <returns>false when the installer must not be started.</returns>
+    private bool TryRevalidateInstaller(string stage)
     {
-        // _installerPath is only set after ValidateInstaller passed, so the
-        // hash and publisher are already verified (SEC-02).
-        if (_installerPath is null || !File.Exists(_installerPath)) return;
+        if (_installerPath is null || !File.Exists(_installerPath)) return false;
 
-        // SEC-10: the file sat in %TEMP% between download and launch, where
-        // other local processes can write too — re-hash and re-validate so a
-        // swap after the original check is detected.
         try
         {
             var current = UpdateChecker.ComputeSha256(_installerPath);
@@ -211,7 +214,7 @@ public partial class UpdateWindow : Window
             if (!recheck.Ok)
             {
                 LogService.Warning(
-                    $"Update installer failed re-validation before launch: {recheck.Key}");
+                    $"Update installer failed re-validation ({stage}): {recheck.Key}");
                 try { File.Delete(_installerPath); } catch { }
                 _installerPath = null;
                 StatusText.Text = LocalizationService.T("update.rejected");
@@ -219,16 +222,30 @@ public partial class UpdateWindow : Window
                 LaunchButton.Visibility = Visibility.Collapsed;
                 DownloadButton.Visibility = Visibility.Visible;
                 DownloadButton.IsEnabled = true;
-                return;
+                return false;
             }
+
+            return true;
         }
         catch (Exception ex)
         {
-            LogService.Error("Failed to re-validate the installer before launch", ex);
+            LogService.Error($"Failed to re-validate the installer ({stage})", ex);
             ErrorText.Text = ErrorLocalizer.Describe(ex);
             ErrorText.ToolTip = ErrorLocalizer.TechnicalDetails(ex);
-            return;
+            return false;
         }
+    }
+
+    private void Launch_Click(object sender, RoutedEventArgs e)
+    {
+        // _installerPath is only set after ValidateInstaller passed, so the
+        // hash and publisher are already verified (SEC-02).
+        if (_installerPath is null || !File.Exists(_installerPath)) return;
+
+        // SEC-10: the file sat in %TEMP% between download and launch, where
+        // other local processes can write too — re-hash and re-validate so a
+        // swap after the original check is detected.
+        if (!TryRevalidateInstaller("before-confirmation")) return;
 
         var answer = AppDialog.Show(this,
             LocalizationService.T("update.launch_confirm"),
@@ -236,6 +253,11 @@ public partial class UpdateWindow : Window
             MessageBoxButton.YesNo, MessageBoxImage.Question,
             LocalizationService.T("update.signed_by", ("subject", _signatureSubject)));
         if (answer != MessageBoxResult.Yes) return;
+
+        // SEC-15: re-validate again *after* the dialog and immediately before
+        // Process.Start — the confirmation can sit open for an arbitrary time,
+        // so the earlier check does not cover the file we are about to run.
+        if (!TryRevalidateInstaller("after-confirmation")) return;
 
         try
         {
