@@ -14,6 +14,14 @@ namespace WallLift;
 public partial class App : System.Windows.Application
 {
     private Mutex? _singleInstanceMutex;
+
+    /// <summary>
+    /// SEC-18: only the owner may call <c>ReleaseMutex</c> — a second
+    /// instance holds the handle but never the ownership, and releasing
+    /// anyway threw (and used to be swallowed by an empty catch).
+    /// </summary>
+    private bool _ownsSingleInstanceMutex;
+
     private CancellationTokenSource? _pipeCts;
     private AppSettings? _settings;
 
@@ -33,7 +41,12 @@ public partial class App : System.Windows.Application
             args.SetObserved();
         };
 
-        _singleInstanceMutex = new Mutex(true, SingleInstanceService.MutexName, out var createdNew);
+        // SEC-18: the claim (explicit DACL, reclaim of an unowned name and
+        // the conflict log) lives in SingleInstanceService so it is covered
+        // by SingleInstanceSquatTests instead of being an untested branch.
+        _singleInstanceMutex = SingleInstanceService.ClaimInstanceMutex(
+            SingleInstanceService.MutexName, out var createdNew);
+        _ownsSingleInstanceMutex = createdNew;
         if (!createdNew)
         {
             // PERF-11: never block the dispatcher on the pipe connect. The
@@ -161,7 +174,14 @@ public partial class App : System.Windows.Application
     {
         _pipeCts?.Cancel();
         _pipeCts?.Dispose();
-        try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
+        if (_ownsSingleInstanceMutex)
+        {
+            try { _singleInstanceMutex?.ReleaseMutex(); }
+            catch (Exception ex)
+            {
+                LogService.Warning("Failed to release the single-instance mutex: " + ex.Message);
+            }
+        }
         _singleInstanceMutex?.Dispose();
         base.OnExit(e);
     }

@@ -19,6 +19,16 @@ dotnet test WallLift.Tests\WallLift.Tests.csproj
 
 Не используйте `dotnet run` для обычного запуска: появляется консольный хост `dotnet`.
 
+Зависимости пинятся lock-файлом `packages.lock.json` (для `WallLift.csproj`
+и для `WallLift.Tests/WallLift.Tests.csproj`, включается свойством
+`RestorePackagesWithLockFile=true`): локальный `dotnet restore` при
+изменении зависимостей обновляет файл — закоммитьте его вместе с csproj.
+В CI restore проверяется в locked-режиме (`dotnet restore --locked-mode`),
+поэтому расхождение падает, а не молча обновляется. Сборка Release
+обрабатывает предупреждения как ошибки (`TreatWarningsAsErrors` только для
+Release-конфигурации) — новый warning валит CI, в Debug остаётся
+предупреждением.
+
 ## Структура
 
 - `MainWindow` — настройки, адаптивная компоновка, встроенная панель ИИ.

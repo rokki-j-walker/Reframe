@@ -287,6 +287,111 @@ public static class SettingsStorage
     }
 
     /// <summary>
+    /// REG-10: bound on how long a save waits for the cross-process write
+    /// lock. The wait must stay short: a process squatting the mutex name
+    /// (SEC-18) may hold it indefinitely, and saving must degrade to
+    /// "no cross-process lock" instead of freezing the UI for good.
+    /// </summary>
+    private static readonly TimeSpan WriteLockTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// REG-10: name of the cross-process write mutex for the current
+    /// settings file. The path contains <c>\</c>, which is illegal in a
+    /// kernel object name, so it is hashed (SHA-256, lowercased — object
+    /// names are case-insensitive and two processes must derive the same
+    /// name from the same APPDATA). No <c>Global\</c>/<c>Local\</c> prefix:
+    /// the name lives in the session namespace, and the path is per-user
+    /// anyway, so no other user can ever collide with it.
+    /// </summary>
+    internal static string WriteLockName
+    {
+        get
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var hash = Convert.ToHexString(sha.ComputeHash(
+                System.Text.Encoding.UTF8.GetBytes(SettingsFile.ToLowerInvariant())));
+            return "WallLift.SettingsWrite." + hash;
+        }
+    }
+
+    /// <summary>
+    /// REG-10: <c>lock (Sync)</c> only serialises threads inside this
+    /// process. A second WallLift process performed the same
+    /// read-merge-write on the same <c>settings.json</c> with no
+    /// coordination at all: the later writer merged onto a stale base and
+    /// discarded the earlier writer's keys (lost update), and the two
+    /// <c>File.Replace</c> calls raced. This named mutex serialises the
+    /// whole operation across processes.
+    /// </summary>
+    /// <remarks>
+    /// Caller must hold <see cref="Sync"/> (lock order: Sync first, then
+    /// this mutex — never the other way round). The wait is bounded by
+    /// <see cref="WriteLockTimeout"/>: on timeout the write proceeds
+    /// without the cross-process lock and a warning is logged, because a
+    /// squatter must not be able to freeze saving forever; the unique temp
+    /// file in <see cref="WriteAtomic"/> still keeps the file valid.
+    /// </remarks>
+    private static WriteLockScope EnterCrossProcessWriteLock()
+    {
+        Mutex? mutex = null;
+        var acquired = false;
+        try
+        {
+            mutex = new Mutex(false, WriteLockName);
+            try
+            {
+                acquired = mutex.WaitOne(WriteLockTimeout);
+            }
+            catch (AbandonedMutexException)
+            {
+                // REG-10: the previous writer died mid-save — we own the
+                // lock now, which is exactly what we asked for.
+                acquired = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            // Never fail a save because the lock object could not be used.
+            LogService.Warning(
+                "Could not acquire the cross-process settings lock; saving without it: " + ex.Message);
+        }
+
+        if (!acquired && mutex is not null)
+            LogService.Warning(
+                "The cross-process settings lock was still held after 2 s " +
+                "(another writer or a squatted name, SEC-18); saving without it.");
+
+        return new WriteLockScope(mutex, acquired);
+    }
+
+    /// <summary>Releases the cross-process mutex only if this thread owns it.</summary>
+    private sealed class WriteLockScope : IDisposable
+    {
+        private readonly Mutex? _mutex;
+        private readonly bool _acquired;
+
+        public WriteLockScope(Mutex? mutex, bool acquired)
+        {
+            _mutex = mutex;
+            _acquired = acquired;
+        }
+
+        public void Dispose()
+        {
+            if (_mutex is null) return;
+            if (_acquired)
+            {
+                try { _mutex.ReleaseMutex(); }
+                catch (Exception ex)
+                {
+                    LogService.Warning("Failed to release the cross-process settings lock: " + ex.Message);
+                }
+            }
+            _mutex.Dispose();
+        }
+    }
+
+    /// <summary>
     /// Merge-save. Processing keys are only written when <paramref name="saveProcessing"/>
     /// is true so program settings (language, theme, window) are never lost.
     /// </summary>
@@ -294,6 +399,10 @@ public static class SettingsStorage
     {
         lock (Sync)
         {
+            // REG-10: hold the cross-process lock around the whole
+            // read-merge-write — a lock taken only around the file write
+            // would still let two processes merge onto the same stale base.
+            using var writeLock = EnterCrossProcessWriteLock();
             var root = LoadObject();
             if (_writeBlocked)
             {
@@ -352,6 +461,8 @@ public static class SettingsStorage
     {
         lock (Sync)
         {
+            // REG-10: same cross-process read-merge-write as SaveSettings.
+            using var writeLock = EnterCrossProcessWriteLock();
             var root = LoadObject();
             if (_writeBlocked)
             {
@@ -512,10 +623,22 @@ public static class SettingsStorage
         }
     }
 
+    /// <summary>
+    /// REG-10: publishes <paramref name="root"/> through a temp file. The
+    /// name carries a <see cref="Guid"/> — a fixed <c>settings.json.tmp</c>
+    /// is shared by every writer, so two processes saving at the same time
+    /// either collided on <c>FileShare.None</c> (the second save failed
+    /// with an IOException) or one overwrote the other's temp content and
+    /// the loser's <c>File.Replace</c> published foreign data. The
+    /// cross-process lock in <see cref="SaveSettings"/> serialises WallLift
+    /// writers, but the unique name keeps the file valid even when that
+    /// lock times out (a squatted name, SEC-18) or a foreign process writes
+    /// the file directly.
+    /// </summary>
     private static void WriteAtomic(JsonObject root)
     {
         var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-        var tmp = SettingsFile + ".tmp";
+        var tmp = SettingsFile + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
             Directory.CreateDirectory(SettingsDir);
@@ -527,32 +650,89 @@ public static class SettingsStorage
                     // REG-05: the on-disk main file is corrupt (or was
                     // unreadable) — .bak holds the last good settings, so
                     // replace the main file without touching the backup.
-                    File.Copy(tmp, SettingsFile, true);
-                    File.Delete(tmp);
-                }
-                else
-                {
-                    try
-                    {
-                        File.Replace(tmp, SettingsFile, BackupFile, true);
-                    }
-                    catch
+                    CommitWithRetry(() =>
                     {
                         File.Copy(tmp, SettingsFile, true);
                         File.Delete(tmp);
-                    }
+                    });
+                }
+                else
+                {
+                    CommitWithRetry(() =>
+                    {
+                        try
+                        {
+                            File.Replace(tmp, SettingsFile, BackupFile, true);
+                        }
+                        catch
+                        {
+                            // REG-05: fall back to copy+delete (the backup
+                            // keeps the last good settings). REG-10: this
+                            // also catches a Replace that lost a race with
+                            // a concurrent writer — the unique temp name
+                            // guarantees the copy below still carries our
+                            // own content. If the temp file is gone the
+                            // copy throws and the save fails loudly, as
+                            // before.
+                            File.Copy(tmp, SettingsFile, true);
+                            File.Delete(tmp);
+                        }
+                    });
                 }
             }
             else
             {
-                File.Move(tmp, SettingsFile);
+                CommitWithRetry(() =>
+                {
+                    try
+                    {
+                        File.Move(tmp, SettingsFile);
+                    }
+                    catch (IOException) when (File.Exists(SettingsFile))
+                    {
+                        // REG-10: a concurrent writer created the file
+                        // between our existence check and the move —
+                        // publish over it instead of failing the save.
+                        File.Copy(tmp, SettingsFile, true);
+                        File.Delete(tmp);
+                    }
+                });
             }
         }
         catch (Exception ex)
         {
             LogService.Error("Failed to save settings.json", ex);
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            try { if (File.Exists(tmp)) File.Delete(tmp); }
+            catch (Exception cleanup)
+            {
+                LogService.Warning("Failed to clean up the settings temp file: " + cleanup.Message);
+            }
             throw;
+        }
+    }
+
+    /// <summary>
+    /// REG-10: retries a transient commit failure (an antivirus or a
+    /// concurrent writer briefly holding the destination) a few times
+    /// before the save is given up on. Only IO sharing problems are
+    /// retried; anything else propagates to the caller of
+    /// <see cref="WriteAtomic"/>, which logs and rethrows.
+    /// </summary>
+    private static void CommitWithRetry(Action commit)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                commit();
+                return;
+            }
+            catch (Exception ex) when (attempt < 4 && ex is IOException or UnauthorizedAccessException)
+            {
+                LogService.Warning(
+                    $"settings.json commit attempt {attempt} failed ({ex.Message.TrimEnd('.')}); retrying");
+                Thread.Sleep(15);
+            }
         }
     }
 

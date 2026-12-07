@@ -21,12 +21,26 @@
 
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisLevel>latest</AnalysisLevel>
+
+    <!-- BLD-22: the release checklist requires 0 warnings — a new warning
+         must fail the Release build (CI builds Release). Debug stays
+         warning-only so local debugging is not blocked by analyzer noise. -->
+    <TreatWarningsAsErrors Condition="'$(Configuration)' == 'Release'">true</TreatWarningsAsErrors>
+    <!-- BLD-22: keep packages.lock.json in sync with the references so a
+         restore is reproducible between machines instead of silently
+         drifting to whatever nuget.org serves today. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="MaterialDesignThemes" Version="5.4.0" />
     <PackageReference Include="SkiaSharp" Version="4.154.0" />
     <PackageReference Include="System.Management" Version="8.0.0" />
+    <!-- SEC-18: MutexSecurity/PipeSecurity (explicit DACLs for the
+         single-instance mutex and activation pipe). In-box for .NET
+         Framework, separate packages since .NET Core. -->
+    <PackageReference Include="System.IO.Pipes.AccessControl" Version="5.0.0" />
+    <PackageReference Include="System.Threading.AccessControl" Version="5.0.0" />
   </ItemGroup>
 
   <ItemGroup>

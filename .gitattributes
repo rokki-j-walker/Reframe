@@ -1,0 +1,4 @@
+# BLD-22: normalize line endings on commit so a clean clone produces
+# identical diffs instead of whole-file CRLF/LF churn (.editorconfig
+# requires CRLF in the working copy; the repository stores LF).
+* text=auto
