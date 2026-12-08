@@ -3,15 +3,24 @@
 All notable changes to WallLift are documented here.
 
 > Теги `v<version>` ставятся **только при фактическом релизе** (создание
-> тегов — по явной команде, см. `docs/release-checklist.md`). На 2026-12-07
-> тегов в репозитории нет, поэтому все ещё не выпущенные изменения лежат в
-> `[Unreleased]` и получат дату вместе с релизом.
+> тегов — по явной команде, см. `docs/release-checklist.md`). Релиз
+> **`v0.1.5a`** выпущен 2026-12-08 — всё, что вошло в него, лежит в секции
+> `[0.1.5a]`; изменения после него будут копиться в `[Unreleased]`.
 
 ## [Unreleased]
 
-Не выпущено: ни тега, ни даты релиза для этих изменений пока нет.
+Новых изменений после `0.1.5a` пока нет.
 
-### Sprint 11 (audit 2026-12-07, in progress; commits from `dfd31fa`)
+## [0.1.5a] - 2026-12-08
+
+Первая публикация C#/.NET 8-версии WallLift в этом репозитории: линия
+`v0.1.x` здесь была Python-реализацией, а `0.3.0` (см. ниже) оставался
+внутренней вехой, которую не пушини. Номер `0.1.5a` продолжает линию
+`v0.1.5`; `UpdateChecker` разбирает его как ядро `0.1.5` + prerelease `a`
+(раньше хвост `a` не разбирался и версия читалась как `0.1.0` —
+см. `UpdateCheckerTests`).
+
+### Sprint 11 (audit 2026-12-07, closed 2026-12-08; commits `dfd31fa`…`1c7d7f7`)
 
 - Command-line arguments are applied on a cold start too, not only through
   the single-instance pipe: `WallLift.exe <path>` used to be silently

@@ -27,6 +27,15 @@ public class UpdateCheckerTests
     [InlineData("1.0.0+build5", "1.0.0+build6", false)]  // build metadata ignored
     [InlineData("1.0.0+build5", "1.0.0", false)]
     [InlineData("1.0.0-alpha+001", "1.0.0-alpha", false)] // metadata stripped before compare
+    // A letter tail on the last segment is a prerelease marker, not a number:
+    // "0.1.5a" is what this project tags, and it must not read as 0.1.0
+    // (otherwise the app would offer the old 0.1.x line as an upgrade).
+    [InlineData("0.1.5a", "0.1.4", true)]     // discriminator: [0,1,5] vs [0,1,0]
+    [InlineData("0.1.4", "0.1.5a", false)]
+    [InlineData("0.1.5", "0.1.5a", true)]     // a release supersedes its alpha
+    [InlineData("0.1.5a", "0.1.5", false)]
+    [InlineData("0.1.5a", "0.1.5a", false)]   // identical, whatever the tail
+    [InlineData("0.1.6a", "0.1.5a", true)]
     public void IsNewer_ComparesVersions(string candidate, string current, bool expected)
     {
         Assert.Equal(expected, UpdateChecker.IsNewer(candidate, current));

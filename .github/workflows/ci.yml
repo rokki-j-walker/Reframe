@@ -140,9 +140,15 @@ jobs:
         run: |
           # BLD-17: the installer version follows the csproj (the release
           # source of truth) instead of the hardcoded literal in WallLift.iss.
+          # 0.1.5a: prefer InformationalVersion (the shown/tagged label) over
+          # <Version>, which must keep NuGet grammar (0.1.5-a).
           [xml]$csproj = Get-Content WallLift.csproj
-          $version = @($csproj.Project.PropertyGroup.Version) |
+          $version = @($csproj.Project.PropertyGroup.InformationalVersion) |
             Where-Object { $_ } | Select-Object -First 1
+          if (-not $version) {
+            $version = @($csproj.Project.PropertyGroup.Version) |
+              Where-Object { $_ } | Select-Object -First 1
+          }
           if (-not $version) { throw "Version not found in WallLift.csproj" }
           Write-Host "Installer version: $version"
           Push-Location installer

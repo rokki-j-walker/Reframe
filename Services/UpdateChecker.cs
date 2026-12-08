@@ -753,6 +753,24 @@ public static class UpdateChecker
         var dash = value.IndexOf('-');
         var preRelease = dash >= 0 ? value[(dash + 1)..] : "";
         var core = dash >= 0 ? value[..dash] : value;
+
+        // "0.1.5a" (the version this project publishes on GitHub): a numeric
+        // segment with a letter tail is a prerelease marker, not part of the
+        // number. Without this, int.TryParse("5a") fails and 0.1.5a reads as
+        // 0.1.0 - which would make the app offer the old 0.1.x/0.1.5 release
+        // as an "upgrade" over itself.
+        if (dash < 0)
+        {
+            var head = 0;
+            while (head < core.Length && (char.IsDigit(core[head]) || core[head] == '.'))
+                head++;
+            if (head < core.Length)
+            {
+                preRelease = core[head..];
+                core = core[..head];
+            }
+        }
+
         var numbers = core.Split('.')
             .Select(part => int.TryParse(part, out var number) ? number : 0)
             .ToArray();
