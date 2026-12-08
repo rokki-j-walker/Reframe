@@ -2,9 +2,11 @@ name: CI
 
 on:
   push:
-    # BLD-14: the repository branch is `master` — a `main` trigger would
-    # never fire on a push.
-    branches: [ master ]
+    # BLD-14: the trigger must name the branch that actually exists. The
+    # repository's branch is `main` (the local working branch is `master` and
+    # is pushed to `main`), so a `master`-only trigger never fired - that is
+    # why no run had ever appeared after the first push. Both are listed.
+    branches: [ main, master ]
   pull_request:
   workflow_dispatch:
 
