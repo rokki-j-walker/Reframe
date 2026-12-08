@@ -217,6 +217,12 @@ public partial class AiSettingsPanel : UserControl
         if (_verifyCts is not null) return;
 
         var exe = ExePathBox.Text.Trim();
+        // UI-affinity: the combos are DependencyObjects - read them HERE,
+        // on the UI thread. Inside the Task.Run lambda this threw
+        // InvalidOperationException ("a different thread owns this object")
+        // on the worker before VerifyAll even started (live repro 2026-12-08).
+        var model = ModelCombo.SelectedItem?.ToString();
+        var scale = int.TryParse(ScaleCombo.SelectedItem?.ToString(), out var sc) ? sc : 4;
         _verifyCts = new CancellationTokenSource();
         var token = _verifyCts.Token;
         SetBusy(true);
@@ -235,9 +241,7 @@ public partial class AiSettingsPanel : UserControl
             });
 
             var report = await Task.Run(
-                () => AiAssetsService.VerifyAll(exe, deep: true, progress, token,
-                    ModelCombo.SelectedItem?.ToString(),
-                    int.TryParse(ScaleCombo.SelectedItem?.ToString(), out var sc) ? sc : 4),
+                () => AiAssetsService.VerifyAll(exe, deep: true, progress, token, model, scale),
                 token);
             if (_closed) return;
 
