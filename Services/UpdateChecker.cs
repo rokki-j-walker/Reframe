@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -19,7 +20,10 @@ public class UpdateInfo
     public long Size { get; set; }
     public string ReleaseNotes { get; set; } = "";
     public string? ExpectedSha256 { get; set; }
-    /// <summary>Where the hash came from: "asset-digest" or "release-notes".</summary>
+    /// <summary>
+    /// Where the hash came from: "asset-digest", "checksums-file" or
+    /// "release-notes" (UPD-04 documents the order of preference).
+    /// </summary>
     public string HashSource { get; set; } = "";
 }
 
@@ -56,90 +60,157 @@ public static class UpdateChecker
 
     public static async Task<UpdateInfo?> FetchLatestAsync(CancellationToken token = default)
     {
-        using var response = await Http.GetAsync(ApiUrl, HttpCompletionOption.ResponseHeadersRead, token);
-        response.EnsureSuccessStatusCode();
-        var json = await response.Content.ReadAsStringAsync(token);
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (!root.TryGetProperty("tag_name", out var tagElement)) return null;
-        var tag = tagElement.GetString() ?? "";
-        if (string.IsNullOrWhiteSpace(tag)) return null;
-        if (!IsNewer(tag, CurrentVersion)) return null;
-
-        var info = new UpdateInfo
+        string json;
+        try
         {
-            Tag = tag,
-            Version = tag.TrimStart('v', 'V'),
-            ReleaseNotes = root.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "",
-        };
+            using var response = await Http.GetAsync(ApiUrl, HttpCompletionOption.ResponseHeadersRead, token);
 
-        var hashMatch = Regex.Match(info.ReleaseNotes,
-            @"(?i)\bsha256\b\s*[:=]?\s*([a-f0-9]{64})");
-        if (hashMatch.Success)
+            // REL-35: GitHub answers a throttled client with 429 — a bare
+            // "network error" tells the user nothing actionable, so the rate
+            // limit gets its own message.
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                throw new UserMessageException("update.error.rate_limited");
+
+            response.EnsureSuccessStatusCode();
+            json = await response.Content.ReadAsStringAsync(token);
+        }
+        catch (OperationCanceledException ex)
         {
-            info.ExpectedSha256 = hashMatch.Groups[1].Value.ToLowerInvariant();
-            info.HashSource = "release-notes";
+            // REL-35: HttpClient.Timeout on the headers throws
+            // TaskCanceledException, which the update dialog used to render as
+            // "download cancelled" — the user cancelled nothing. A genuine
+            // caller cancellation keeps its original exception (the filter in
+            // MapHeaderTimeout checks the token).
+            throw MapHeaderTimeout(ex, token, "update.error.timeout");
         }
 
-        if (root.TryGetProperty("assets", out var assets))
+        return await ParseReleaseJsonAsync(json, TryReadHashFromSumsAsync, token);
+    }
+
+    /// <summary>
+    /// Parses the GitHub "latest release" payload. Split out of
+    /// <see cref="FetchLatestAsync"/> so the documented hash-source order
+    /// (UPD-04) and the malformed-payload message (REL-35) are testable
+    /// without the network: <paramref name="readSumsAsync"/> receives the
+    /// SHA256SUMS.txt URL and the installer URL and returns the hash for our
+    /// installer, or null.
+    /// </summary>
+    internal static async Task<UpdateInfo?> ParseReleaseJsonAsync(
+        string json,
+        Func<string, string, CancellationToken, Task<string?>>? readSumsAsync,
+        CancellationToken token = default)
+    {
+        JsonDocument document;
+        try
         {
-            string? sumsUrl = null;
-            foreach (var asset in assets.EnumerateArray())
+            document = JsonDocument.Parse(json ?? "");
+        }
+        catch (JsonException ex)
+        {
+            // REL-35: a truncated/garbled payload used to surface as the
+            // generic "unexpected error" — name the actual problem instead.
+            throw new UserMessageException("update.error.bad_json", ex);
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("tag_name", out var tagElement)) return null;
+            var tag = tagElement.GetString() ?? "";
+            if (string.IsNullOrWhiteSpace(tag)) return null;
+            if (!IsNewer(tag, CurrentVersion)) return null;
+
+            var info = new UpdateInfo
             {
-                var name = asset.TryGetProperty("name", out var nameElement)
-                    ? nameElement.GetString() ?? ""
-                    : "";
-                if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+                Tag = tag,
+                Version = tag.TrimStart('v', 'V'),
+                ReleaseNotes = root.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "",
+            };
+
+            if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            {
+                string? sumsUrl = null;
+                string? assetDigest = null;
+
+                foreach (var asset in assets.EnumerateArray())
                 {
-                    sumsUrl = asset.TryGetProperty("browser_download_url", out var sumsElement)
-                        ? sumsElement.GetString() ?? ""
+                    var name = asset.TryGetProperty("name", out var nameElement)
+                        ? nameElement.GetString() ?? ""
                         : "";
-                }
-            }
-
-            foreach (var asset in assets.EnumerateArray())
-            {
-                var name = asset.TryGetProperty("name", out var nameElement)
-                    ? nameElement.GetString() ?? ""
-                    : "";
-                if (!name.EndsWith("setup-windows-x64.exe", StringComparison.OrdinalIgnoreCase)) continue;
-
-                info.DownloadUrl = asset.TryGetProperty("browser_download_url", out var urlElement)
-                    ? urlElement.GetString() ?? ""
-                    : "";
-                if (asset.TryGetProperty("size", out var sizeElement) &&
-                    sizeElement.TryGetInt64(out var size)) info.Size = size;
-
-                // GitHub reports a sha256 digest for release assets; prefer it
-                // over the free-text release notes (SEC-02).
-                if (asset.TryGetProperty("digest", out var digestElement))
-                {
-                    var digest = digestElement.GetString() ?? "";
-                    if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) &&
-                        digest.Length == 7 + 64)
+                    if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
                     {
-                        info.ExpectedSha256 = digest[7..].ToLowerInvariant();
-                        info.HashSource = "asset-digest";
+                        sumsUrl = asset.TryGetProperty("browser_download_url", out var sumsElement)
+                            ? sumsElement.GetString() ?? ""
+                            : "";
                     }
                 }
 
-                break;
-            }
-
-            // CI publishes SHA256SUMS.txt next to the installer; use it when
-            // the platform digest is unavailable (SEC-02).
-            if (info.ExpectedSha256 is null && sumsUrl is not null)
-            {
-                var fromSums = await TryReadHashFromSumsAsync(sumsUrl, info.DownloadUrl, token);
-                if (fromSums is not null)
+                foreach (var asset in assets.EnumerateArray())
                 {
-                    info.ExpectedSha256 = fromSums;
-                    info.HashSource = "checksums-file";
+                    var name = asset.TryGetProperty("name", out var nameElement)
+                        ? nameElement.GetString() ?? ""
+                        : "";
+                    if (!name.EndsWith("setup-windows-x64.exe", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    info.DownloadUrl = asset.TryGetProperty("browser_download_url", out var urlElement)
+                        ? urlElement.GetString() ?? ""
+                        : "";
+                    if (asset.TryGetProperty("size", out var sizeElement) &&
+                        sizeElement.TryGetInt64(out var size)) info.Size = size;
+
+                    // GitHub reports a sha256 digest for release assets; prefer it
+                    // over the free-text release notes (SEC-02).
+                    if (asset.TryGetProperty("digest", out var digestElement))
+                    {
+                        var digest = digestElement.GetString() ?? "";
+                        if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) &&
+                            digest.Length == 7 + 64)
+                        {
+                            assetDigest = digest[7..].ToLowerInvariant();
+                        }
+                    }
+
+                    break;
+                }
+
+                // UPD-04: the documented order is digest -> SHA256SUMS.txt ->
+                // release notes. The notes regex used to run first, so any
+                // stale/foreign 64-hex string in them (sums file present or
+                // not) became ExpectedSha256 and SHA256SUMS.txt was skipped
+                // altogether — a fail-closed rejection no release edit could
+                // ever fix. Notes are free text; they are the last resort now.
+                if (assetDigest is not null)
+                {
+                    info.ExpectedSha256 = assetDigest;
+                    info.HashSource = "asset-digest";
+                }
+                else if (sumsUrl is not null && readSumsAsync is not null)
+                {
+                    var fromSums = await readSumsAsync(sumsUrl, info.DownloadUrl, token);
+                    if (fromSums is not null)
+                    {
+                        info.ExpectedSha256 = fromSums;
+                        info.HashSource = "checksums-file";
+                    }
                 }
             }
-        }
 
-        return info;
+            // UPD-04: release notes only when neither a digest nor
+            // SHA256SUMS.txt produced a hash.
+            if (info.ExpectedSha256 is null)
+            {
+                var hashMatch = Regex.Match(info.ReleaseNotes,
+                    @"(?i)\bsha256\b\s*[:=]?\s*([a-f0-9]{64})");
+                if (hashMatch.Success)
+                {
+                    info.ExpectedSha256 = hashMatch.Groups[1].Value.ToLowerInvariant();
+                    info.HashSource = "release-notes";
+                }
+            }
+
+            return info;
+        }
     }
 
     private static async Task<string?> TryReadHashFromSumsAsync(
@@ -206,25 +277,143 @@ public static class UpdateChecker
 
     internal const int DownloadAttempts = 3;
 
-    private static bool IsTransientDownloadFailure(Exception ex) => ex switch
+    // ---------------------------------------------------------------- REL-35
+    // One classification shared with AiAssetsService: only transport
+    // failures and retryable HTTP statuses are worth a retry.
+
+    /// <summary>
+    /// REL-35: 404/401/403 (and every other 4xx but 408/429) will never
+    /// become 200 — retrying them three times burned ~6 s per download.
+    /// A missing status code means DNS/TLS/connection failure, which is the
+    /// transient case proper.
+    /// </summary>
+    internal static bool IsTransientHttpStatus(HttpStatusCode? status)
+        => status is null || (int)status is 408 or 429 or >= 500;
+
+    /// <summary>
+    /// REL-36: a full volume never frees itself, so the three retries only
+    /// re-ran the failing write three more times.
+    /// </summary>
+    internal static bool IsDiskFull(IOException ex)
+    {
+        const int DiskFull = unchecked((int)0x80070070);        // ERROR_DISK_FULL
+        const int HandleDiskFull = unchecked((int)0x80070027);  // ERROR_HANDLE_DISK_FULL
+        return ex.HResult is DiskFull or HandleDiskFull;
+    }
+
+    /// <summary>
+    /// REL-35: <c>HttpClient.Timeout</c> fires on the response headers with a
+    /// TaskCanceledException. Without the token check the update dialog
+    /// rendered it as "download cancelled" (nothing was cancelled, and there
+    /// was no retry either) — a timeout is an error and gets its own key. A
+    /// cancellation that *was* requested keeps the original exception so the
+    /// UI still shows its "cancelled" branch.
+    /// </summary>
+    internal static Exception MapHeaderTimeout(
+        OperationCanceledException ex, CancellationToken token, string timeoutKey)
+        => token.IsCancellationRequested ? ex : new UserMessageException(timeoutKey, ex);
+
+    /// <summary>
+    /// Failures worth retrying (REL-27, REL-35, REL-36).
+    /// </summary>
+    internal static bool IsTransientDownloadFailure(Exception ex) => ex switch
     {
         UserMessageException user => user.Key is
             "update.error.download_stalled" or
             "update.error.incomplete" or
             "update.error.empty",
-        HttpRequestException => true,
-        IOException => true,
+        HttpRequestException http => IsTransientHttpStatus(http.StatusCode),
+        IOException io => !IsDiskFull(io),
         TimeoutException => true,
         _ => false,
     };
 
+    // ---------------------------------------------------------------- REL-36
+
     /// <summary>
-    /// Races every read against <see cref="DownloadIdleTimeout"/> so a peer
+    /// REL-36: the expected size plus 2 % of headroom is the most a peer may
+    /// send; 0 means "size unknown" and leaves the stream unbounded (the
+    /// hash check stays the only guard, as documented). Saturating so a
+    /// declared size near <see cref="long.MaxValue"/> cannot wrap.
+    /// </summary>
+    internal static long DownloadLimit(long expectedBytes)
+    {
+        if (expectedBytes <= 0) return 0;
+        var headroom = expectedBytes / 50;   // 2 %
+        return expectedBytes >= long.MaxValue - headroom
+            ? long.MaxValue
+            : expectedBytes + headroom;
+    }
+
+    /// <summary>
+    /// REL-36: preflight before the first byte is written — a full disk used
+    /// to surface as an IOException that the retry loop retried three times.
+    /// <paramref name="key"/> localizes the message per caller (update vs.
+    /// AI assets); a size of 0 (nothing declared) skips the probe.
+    /// </summary>
+    internal static void EnsureDownloadSpace(string targetPath, long expectedBytes, string key)
+    {
+        var required = DownloadLimit(expectedBytes);
+        if (required <= 0) return;
+
+        var directory = Path.GetDirectoryName(Path.GetFullPath(targetPath));
+        if (string.IsNullOrEmpty(directory)) directory = targetPath;
+        if (MainWindow.HasFreeSpace(directory, required, out var detail)) return;
+
+        LogService.Warning(
+            $"REL-36: not enough free space for {targetPath} (need {required} bytes)");
+        throw new UserMessageException(key, ("detail", detail));
+    }
+
+    /// <summary>
+    /// REL-21 (an idle peer must not pin the progress bar forever) + REL-36
+    /// (the copy must stop at the declared size + 2 %) in one routine, shared
+    /// by the installer and the AI-asset downloads so both behave identically.
+    /// <paramref name="expectedBytes"/> = 0 disables the size cap.
+    /// </summary>
+    /// <returns>How many bytes were written.</returns>
+    internal static async Task<long> CopyCappedAsync(
+        Stream input,
+        Stream output,
+        long expectedBytes,
+        string tooLargeKey,
+        string stalledKey,
+        TimeSpan idleTimeout,
+        Action<long>? report,
+        CancellationToken token)
+    {
+        var cap = DownloadLimit(expectedBytes);
+        var buffer = new byte[256 * 1024];
+        long done = 0;
+
+        while (true)
+        {
+            var read = await ReadWithIdleTimeoutAsync(
+                input, buffer.AsMemory(), idleTimeout, stalledKey, token);
+            if (read <= 0) break;
+
+            done += read;
+
+            // REL-36: a lying/absent Content-Length must not turn into an
+            // unbounded file — abort before the offending bytes are written.
+            if (cap > 0 && done > cap)
+                throw new UserMessageException(tooLargeKey, ("expected", expectedBytes));
+
+            await output.WriteAsync(buffer.AsMemory(0, read), token);
+            report?.Invoke(done);
+        }
+
+        return done;
+    }
+
+    /// <summary>
+    /// Races every read against <paramref name="idleTimeout"/> so a peer
     /// that stops sending without closing the connection cannot pin the
     /// progress bar forever (REL-21).
     /// </summary>
     private static async Task<int> ReadWithIdleTimeoutAsync(
-        Stream stream, Memory<byte> buffer, TimeSpan idleTimeout, CancellationToken token)
+        Stream stream, Memory<byte> buffer, TimeSpan idleTimeout,
+        string stalledKey, CancellationToken token)
     {
         var readTask = stream.ReadAsync(buffer, token).AsTask();
         var winner = await Task.WhenAny(readTask, Task.Delay(idleTimeout, token));
@@ -240,7 +429,7 @@ public static class UpdateChecker
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
 
-        throw new UserMessageException("update.error.download_stalled",
+        throw new UserMessageException(stalledKey,
             ("seconds", (int)idleTimeout.TotalSeconds));
     }
 
@@ -252,6 +441,10 @@ public static class UpdateChecker
     {
         if (string.IsNullOrWhiteSpace(info.DownloadUrl))
             throw new UserMessageException("update.no_installer");
+
+        // REL-36: refuse up front when the volume cannot hold the installer
+        // (declared size + 2 %) instead of failing on a full disk three times.
+        EnsureDownloadSpace(destinationPath, info.Size, "update.error.no_space");
 
         // REL-27: retry transient breaks with a backoff instead of failing
         // the whole update on one dropped connection. No Range-resume: every
@@ -289,23 +482,22 @@ public static class UpdateChecker
             response.EnsureSuccessStatusCode();
 
             var total = response.Content.Headers.ContentLength ?? info.Size;
-            long done = 0;
+            // REL-36: the API asset size wins over a Content-Length the
+            // serving host controls; 0 = unknown = no cap.
+            var expected = info.Size > 0
+                ? info.Size
+                : response.Content.Headers.ContentLength ?? 0;
+            long done;
 
             await using (var input = await response.Content.ReadAsStreamAsync(token))
             await using (var output = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None,
                              256 * 1024, FileOptions.Asynchronous))
             {
-                var buffer = new byte[256 * 1024];
-                while (true)
-                {
-                    var read = await ReadWithIdleTimeoutAsync(
-                        input, buffer.AsMemory(), DownloadIdleTimeout, token);
-                    if (read <= 0) break;
-
-                    await output.WriteAsync(buffer.AsMemory(0, read), token);
-                    done += read;
-                    if (total > 0) progress?.Report(done * 100.0 / total);
-                }
+                done = await CopyCappedAsync(input, output, expected,
+                    "update.error.too_large", "update.error.download_stalled",
+                    DownloadIdleTimeout,
+                    bytes => { if (total > 0) progress?.Report(bytes * 100.0 / total); },
+                    token);
             }
 
             if (done <= 0)
@@ -315,6 +507,12 @@ public static class UpdateChecker
                     ("expected", total), ("actual", done));
 
             File.Move(partPath, destinationPath, true);
+        }
+        catch (OperationCanceledException ex)
+        {
+            // REL-35: a header timeout must not reach the dialog as
+            // "update.cancelled"; a user cancellation keeps its type.
+            throw MapHeaderTimeout(ex, token, "update.error.timeout");
         }
         finally
         {
@@ -446,6 +644,9 @@ public static class UpdateChecker
     /// one, fill it here so a foreign certificate whose subject happens to
     /// read <c>CN=WallLift</c> (another company/jurisdiction) is rejected;
     /// the subject comparison then only remains a secondary check.
+    /// SEC-17: assigning it is a release-checklist step
+    /// (docs/release-checklist.md) — CI pins the *subject*, this pins the
+    /// exact certificate, and both are required for a release.
     /// Mutable so tests can exercise both paths.
     /// </summary>
     internal static string? ExpectedPublisherThumbprint;

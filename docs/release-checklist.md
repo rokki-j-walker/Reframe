@@ -28,13 +28,33 @@
    До `BLD-19`/`BLD-20` workflow был невалидным YAML и не запускался вовсе —
    сейчас его парсинг проверяется шагом `Validate workflow`
    (`npx --yes js-yaml .github/workflows/ci.yml`) и тестом `WorkflowSyntaxTests`.
-10. Убедиться, что в GitHub release рядом с installer лежит `SHA256SUMS.txt`
+10. **Субъект сертификата подписи обязан быть WallLift.** CI-job
+    `installer` (шаг `Verify signature`) сверяет `SignerCertificate.Subject`
+    с пином клиента и **падает**, если в subject нет точного `CN=WallLift`
+    или `O=WallLift`. Сравнение такое же, как в
+    `UpdateChecker.IsTrustedPublisher` (без подстрок: `CN=WallLift Project`
+    не проходит). Это осознанно: любой CA может выпустить сертификат с
+    именем WallLift, и без этой проверки релиз, подписанный чужим
+    сертификатом, опубликовался бы — а дальше **все клиенты стали бы
+    отклонять обновления**, и проблема обнаружилась бы только у пользователей.
+11. **Вписать thumbprint после выпуска сертификата** (SEC-14/SEC-17): пин
+    `UpdateChecker.ExpectedPublisherThumbprint`
+    (`Services/UpdateChecker.cs`) объявлен, но по умолчанию пуст — пока в
+    него не вписан SHA1 thumbprint, проверяется только subject, а пин
+    сертификата не активен. Выпустить сертификат с `CN=WallLift` /
+    `O=WallLift`, подписать установщик и вписать отпечаток:
+
+    ```powershell
+    (Get-AuthenticodeSignature .\installer\Output\*-setup-windows-x64.exe).SignerCertificate.Thumbprint
+    ```
+
+12. Убедиться, что в GitHub release рядом с installer лежит `SHA256SUMS.txt`
     (или у ассета есть digest) — иначе клиент откажется обновляться.
-11. Создать GitHub release, прикрепить installer и поставить тег `v<version>` —
+13. Создать GitHub release, прикрепить installer и поставить тег `v<version>` —
     **только по явной команде пользователя**; тегов в репозитории сейчас нет
     (см. `CHANGELOG.md`).
-12. Проверить обновление из предыдущей версии.
-13. Обновить Obsidian-базу.
+14. Проверить обновление из предыдущей версии.
+15. Обновить Obsidian-базу.
 
 ## Не делать без команды
 

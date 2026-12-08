@@ -709,6 +709,7 @@ public static class AiAssetsService
             await DownloadFileAsync(
                 $"https://huggingface.co/{ClipRepo}/resolve/main/{name}",
                 target,
+                fileExpected,
                 "clip",
                 new Progress<AssetProgress>(p =>
                 {
@@ -772,19 +773,19 @@ public static class AiAssetsService
     internal static TimeSpan DownloadIdleTimeout = TimeSpan.FromSeconds(120);
 
     /// <summary>
-    /// Failures worth retrying (REL-27). A transient break restarts the
-    /// download up to <see cref="DownloadAttempts"/> times with a backoff.
-    /// HTTP Range-resume is deliberately NOT implemented — each attempt
-    /// starts the ".part" file from scratch (documented behaviour).
+    /// Failures worth retrying (REL-27, REL-35). The status/disk rules are
+    /// the ones <see cref="UpdateChecker"/> uses, so the installer and the AI
+    /// downloads classify a broken transfer identically: 4xx is permanent,
+    /// a full volume never fixes itself.
     /// </summary>
-    private static bool IsTransientDownloadFailure(Exception ex) => ex switch
+    internal static bool IsTransientDownloadFailure(Exception ex) => ex switch
     {
         UserMessageException user => user.Key is
             "assets.error.download_stalled" or
             "assets.error.download_incomplete" or
             "assets.error.download_empty",
-        HttpRequestException => true,
-        IOException => true,
+        HttpRequestException http => UpdateChecker.IsTransientHttpStatus(http.StatusCode),
+        IOException io => !UpdateChecker.IsDiskFull(io),
         TimeoutException => true,
         _ => false,
     };
@@ -802,39 +803,15 @@ public static class AiAssetsService
             return;
         }
 
-        await DownloadFileAsync(url, path, stage, progress, token);
-    }
-
-    /// <summary>
-    /// Reliably reads from a network stream: races every read against
-    /// <see cref="DownloadIdleTimeout"/> so a silent peer cannot hang the
-    /// download forever (REL-21).
-    /// </summary>
-    private static async Task<int> ReadWithIdleTimeoutAsync(
-        Stream stream, Memory<byte> buffer, TimeSpan idleTimeout, CancellationToken token)
-    {
-        var readTask = stream.ReadAsync(buffer, token).AsTask();
-        var winner = await Task.WhenAny(readTask, Task.Delay(idleTimeout, token));
-        if (winner == readTask) return await readTask;
-
-        token.ThrowIfCancellationRequested();
-
-        // The timeout fired: abandon the read (disposing the response below
-        // completes it) but observe its eventual fault so it can never turn
-        // into an unobserved task exception.
-        _ = readTask.ContinueWith(
-            t => _ = t.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-
-        throw new UserMessageException("assets.error.download_stalled",
-            ("seconds", (int)idleTimeout.TotalSeconds));
+        // REL-36: no size is published for these archives, so only the
+        // Content-Length the server declares can bound the copy.
+        await DownloadFileAsync(url, path, 0, stage, progress, token);
     }
 
     private static async Task DownloadFileAsync(
         string url,
         string targetPath,
+        long expectedBytes,
         string stage,
         IProgress<AssetProgress>? progress,
         CancellationToken token)
@@ -845,7 +822,7 @@ public static class AiAssetsService
         {
             try
             {
-                await DownloadFileOnceAsync(url, targetPath, stage, progress, token);
+                await DownloadFileOnceAsync(url, targetPath, expectedBytes, stage, progress, token);
                 return;
             }
             catch (Exception ex) when (
@@ -863,6 +840,7 @@ public static class AiAssetsService
     private static async Task DownloadFileOnceAsync(
         string url,
         string targetPath,
+        long expectedBytes,
         string stage,
         IProgress<AssetProgress>? progress,
         CancellationToken token)
@@ -873,33 +851,46 @@ public static class AiAssetsService
         {
             using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
             response.EnsureSuccessStatusCode();
-            var total = response.Content.Headers.ContentLength ?? 0;
-            long done = 0;
+
+            var headerLength = response.Content.Headers.ContentLength ?? 0;
+            // REL-36: the served length is the authoritative bound when the
+            // server states one; a known expected size (CLIP) is the fallback
+            // that keeps an unbounded chunked response capped as well.
+            var declared = headerLength > 0 ? headerLength : expectedBytes;
+            long done;
+
+            // REL-36: preflight — refuse before the first byte instead of
+            // writing until the volume fills up.
+            UpdateChecker.EnsureDownloadSpace(targetPath, declared, "assets.error.no_space");
 
             await using (var input = await response.Content.ReadAsStreamAsync(token))
             await using (var output = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None,
                              256 * 1024, FileOptions.Asynchronous))
             {
-                var buffer = new byte[256 * 1024];
-                while (true)
-                {
-                    var read = await ReadWithIdleTimeoutAsync(
-                        input, buffer.AsMemory(), DownloadIdleTimeout, token);
-                    if (read <= 0) break;
-
-                    await output.WriteAsync(buffer.AsMemory(0, read), token);
-                    done += read;
-                    progress?.Report(new AssetProgress(done, total, stage));
-                }
+                // REL-35/REL-17: the completeness check below stays bound to
+                // what the server declared — a pinned expected size is only
+                // an approximation (CLIP sizes are rounded) and must not be
+                // reported as an incomplete download.
+                done = await UpdateChecker.CopyCappedAsync(input, output, declared,
+                    "assets.error.too_large", "assets.error.download_stalled",
+                    DownloadIdleTimeout,
+                    bytes => progress?.Report(new AssetProgress(bytes, declared, stage)),
+                    token);
             }
 
-            if (total > 0 && done != total)
+            if (headerLength > 0 && done != headerLength)
                 throw new UserMessageException("assets.error.download_incomplete",
-                    ("expected", total), ("actual", done));
+                    ("expected", headerLength), ("actual", done));
             if (done <= 0)
                 throw new UserMessageException("assets.error.download_empty");
 
             File.Move(partPath, targetPath, true);
+        }
+        catch (OperationCanceledException ex)
+        {
+            // REL-35: a header timeout is an error, not a user cancellation
+            // (AiSettingsPanel would show "download cancelled" otherwise).
+            throw UpdateChecker.MapHeaderTimeout(ex, token, "assets.error.download_timeout");
         }
         finally
         {

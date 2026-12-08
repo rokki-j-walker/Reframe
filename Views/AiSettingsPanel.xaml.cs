@@ -325,6 +325,7 @@ public partial class AiSettingsPanel : UserControl
             if (answer != MessageBoxResult.Yes || _closed) return;
 
             _downloadCts = new CancellationTokenSource();
+            var downloadToken = _downloadCts.Token;
             DownloadProgressBar.Value = 0;
             SetDownloadStatus("assets.download.starting");
 
@@ -336,7 +337,12 @@ public partial class AiSettingsPanel : UserControl
                 SetDownloadStatus("ai.downloading", ("percent", percent));
             });
 
-            var repaired = await AiAssetsService.DownloadMissingAsync(includeStyle, progress, _downloadCts.Token);
+            // PERF-13: DownloadMissingAsync deep-hashes hundreds of MB and
+            // unzips archives synchronously before its first real await, so
+            // awaiting it directly froze the panel for seconds. Same
+            // background treatment as the pre-check above (PERF-10).
+            var repaired = await Task.Run(() =>
+                AiAssetsService.DownloadMissingAsync(includeStyle, progress, downloadToken));
             if (_closed) return;
             ExePathBox.Text = AiAssetsService.RealEsrganExe;
             RefreshAssetStatus();

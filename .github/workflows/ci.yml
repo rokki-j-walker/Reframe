@@ -190,8 +190,30 @@ jobs:
           $sig = Get-AuthenticodeSignature $file.FullName
           Write-Host "Status: $($sig.Status)"
           Write-Host "Subject: $($sig.SignerCertificate.Subject)"
-          if ("${{ steps.sign.outputs.signed }}" -eq "true" -and $sig.Status -ne "Valid") {
-            throw "Signature is not valid: $($sig.Status)"
+          if ("${{ steps.sign.outputs.signed }}" -eq "true") {
+            if ($sig.Status -ne "Valid") { throw "Signature is not valid: $($sig.Status)" }
+            # SEC-17: the client pins the signer by CN=/O= (and, once
+            # ExpectedPublisherThumbprint is set, by thumbprint), but CI used
+            # to check only $sig.Status. A certificate from any CA whose
+            # subject merely reads CN=WallLift would sign the release, every
+            # client would accept it today, and the pin would only start
+            # rejecting updates after the mismatch was discovered in the wild.
+            # Fail here instead: the subject must be an exact CN=WallLift or
+            # O=WallLift, mirroring UpdateChecker.IsTrustedPublisher.
+            $subjectOk = $false
+            foreach ($part in "$($sig.SignerCertificate.Subject)".Split(',')) {
+              $pair = $part.Trim()
+              $eq = $pair.IndexOf('=')
+              if ($eq -lt 1) { continue }
+              $key = $pair.Substring(0, $eq).Trim()
+              $value = $pair.Substring($eq + 1).Trim()
+              if (($key -ieq "CN" -or $key -ieq "O") -and $value -ieq "WallLift") {
+                $subjectOk = $true
+              }
+            }
+            if (-not $subjectOk) {
+              throw "SEC-17: signer subject must contain CN=WallLift or O=WallLift, got: $($sig.SignerCertificate.Subject)"
+            }
           }
 
       - name: SHA256 checksum
