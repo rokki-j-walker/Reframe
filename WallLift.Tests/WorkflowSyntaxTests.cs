@@ -70,11 +70,14 @@ public class WorkflowSyntaxTests
     [Fact]
     public void PushTriggerMatchesTheActualBranch()
     {
-        // BLD-14: the repository branch is `master`, not `main`.
+        // BLD-14: the repository's branch is `main` while the local working
+        // branch is `master` (pushed to `main`). A trigger naming only one of
+        // them silently never runs - exactly what happened after the first
+        // push: the workflow registered fine and produced no run at all.
         var text = File.ReadAllText(Workflow);
 
-        Assert.Contains("branches: [ master ]", text);
-        Assert.DoesNotContain("branches: [ main ]", text);
+        Assert.Contains("branches: [ main, master ]", text);
+        Assert.Contains("branches: [ main", text);
     }
 
     [Fact]
