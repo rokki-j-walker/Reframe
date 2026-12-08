@@ -18,11 +18,11 @@ Backup: `%APPDATA%\WallLift\settings.json.bak` — предыдущая удач
 
 ## Сделать backup
 
-Закройте WallLift и скопируйте `settings.json` (и при желании `settings.json.bak`) в надёжное место.
+Закройте Reframe и скопируйте `settings.json` (и при желании `settings.json.bak`) в надёжное место.
 
 ## Восстановить
 
-Закройте WallLift, замените `settings.json` копией, запустите приложение.
+Закройте Reframe, замените `settings.json` копией, запустите приложение.
 
 ## Битый или недоступный файл: что делает приложение
 

@@ -229,7 +229,7 @@ public static class SettingsStorage
             MinHeight = GetInt(root, "min_height", 1080),
             JpegQuality = GetInt(root, "jpeg_quality", 100),
             OutputFormat = GetString(root, "output_format", "jpg"),
-            OutputFolderName = GetString(root, "output_folder_name", "WallLift_result"),
+            OutputFolderName = GetString(root, "output_folder_name", "Reframe_result"),
             OutputBaseDir = GetStringOrNull(root, "output_base_dir"),
             UseAi = GetString(root, "process_mode", "threads") == "ai",
             UseThreads = GetString(root, "process_mode", "threads") != "normal",
@@ -279,7 +279,7 @@ public static class SettingsStorage
         if (s.WindowWidth is < 640 or > 10000) s.WindowWidth = 920;
         if (s.WindowHeight is < 480 or > 10000) s.WindowHeight = 580;
         s.OutputFormat = NormalizeFormat(s.OutputFormat);
-        if (string.IsNullOrWhiteSpace(s.OutputFolderName)) s.OutputFolderName = "WallLift_result";
+        if (string.IsNullOrWhiteSpace(s.OutputFolderName)) s.OutputFolderName = "Reframe_result";
         if (s.AppearanceMode is not ("System" or "Light" or "Dark")) s.AppearanceMode = "System";
         if (s.SourceMode is not ("folder" or "files")) s.SourceMode = "folder";
 
@@ -310,13 +310,13 @@ public static class SettingsStorage
             using var sha = System.Security.Cryptography.SHA256.Create();
             var hash = Convert.ToHexString(sha.ComputeHash(
                 System.Text.Encoding.UTF8.GetBytes(SettingsFile.ToLowerInvariant())));
-            return "WallLift.SettingsWrite." + hash;
+            return "Reframe.SettingsWrite." + hash;
         }
     }
 
     /// <summary>
     /// REG-10: <c>lock (Sync)</c> only serialises threads inside this
-    /// process. A second WallLift process performed the same
+    /// process. A second Reframe process performed the same
     /// read-merge-write on the same <c>settings.json</c> with no
     /// coordination at all: the later writer merged onto a stale base and
     /// discarded the earlier writer's keys (lost update), and the two
@@ -630,7 +630,7 @@ public static class SettingsStorage
     /// either collided on <c>FileShare.None</c> (the second save failed
     /// with an IOException) or one overwrote the other's temp content and
     /// the loser's <c>File.Replace</c> published foreign data. The
-    /// cross-process lock in <see cref="SaveSettings"/> serialises WallLift
+    /// cross-process lock in <see cref="SaveSettings"/> serialises Reframe
     /// writers, but the unique name keeps the file valid even when that
     /// lock times out (a squatted name, SEC-18) or a foreign process writes
     /// the file directly.

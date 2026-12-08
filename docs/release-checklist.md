@@ -23,26 +23,26 @@
    `installer` подписывает установщик **только если заданы секреты**
    `WALLLIFT_CERT_BASE64` и `WALLLIFT_CERT_PASSWORD`; без них job пропускает
    подпись предупреждением, и установщик остаётся неподписанным. Приложение
-   **отклоняет** обновление без SHA256 и без подписи WallLift (`SEC-02`),
+   **отклоняет** обновление без SHA256 и без подписи Reframe (`SEC-02`),
    поэтому неподписанный установщик пригоден только для локальной установки.
    До `BLD-19`/`BLD-20` workflow был невалидным YAML и не запускался вовсе —
    сейчас его парсинг проверяется шагом `Validate workflow`
    (`npx --yes js-yaml .github/workflows/ci.yml`) и тестом `WorkflowSyntaxTests`.
-10. **Субъект сертификата подписи обязан быть WallLift.** CI-job
+10. **Субъект сертификата подписи обязан быть Reframe.** CI-job
     `installer` (шаг `Verify signature`) сверяет `SignerCertificate.Subject`
-    с пином клиента и **падает**, если в subject нет точного `CN=WallLift`
-    или `O=WallLift`. Сравнение такое же, как в
-    `UpdateChecker.IsTrustedPublisher` (без подстрок: `CN=WallLift Project`
+    с пином клиента и **падает**, если в subject нет точного `CN=Reframe`
+    или `O=Reframe`. Сравнение такое же, как в
+    `UpdateChecker.IsTrustedPublisher` (без подстрок: `CN=Reframe Project`
     не проходит). Это осознанно: любой CA может выпустить сертификат с
-    именем WallLift, и без этой проверки релиз, подписанный чужим
+    именем Reframe, и без этой проверки релиз, подписанный чужим
     сертификатом, опубликовался бы — а дальше **все клиенты стали бы
     отклонять обновления**, и проблема обнаружилась бы только у пользователей.
 11. **Вписать thumbprint после выпуска сертификата** (SEC-14/SEC-17): пин
     `UpdateChecker.ExpectedPublisherThumbprint`
     (`Services/UpdateChecker.cs`) объявлен, но по умолчанию пуст — пока в
     него не вписан SHA1 thumbprint, проверяется только subject, а пин
-    сертификата не активен. Выпустить сертификат с `CN=WallLift` /
-    `O=WallLift`, подписать установщик и вписать отпечаток:
+    сертификата не активен. Выпустить сертификат с `CN=Reframe` /
+    `O=Reframe`, подписать установщик и вписать отпечаток:
 
     ```powershell
     (Get-AuthenticodeSignature .\installer\Output\*-setup-windows-x64.exe).SignerCertificate.Thumbprint

@@ -24,6 +24,34 @@ prerelease `a` — хвост `a` раньше не разбирался и ве
 `0.1.0`, см. `UpdateCheckerTests`), но от буквенного суффикса решено
 отказаться: `<Version>` = `<InformationalVersion>` = `0.1.6`.
 
+### Переименование в Reframe (2026-12-08, решение по функционалу)
+
+- **Продукт называется Reframe** (название выбрано от функции —
+  «перекадрировать картинку под экран»): репозиторий `WallLift` →
+  **`Reframe`** (GitHub даёт редирект), exe, заголовки окон, меню «Пуск»,
+  установщик (`Reframe-0.1.6-setup-windows-x64.exe`), папка установки
+  **`C:\Program Files\Reframe`**, мьютекс/pipe, `ApiUrl` апдейтера,
+  папка результатов по умолчанию `Reframe_result`, контракт подписи
+  `CN=Reframe`/`O=Reframe` (в т.ч. в CI и `docs/release-checklist.md`).
+- **Сохранено намеренно:** профиль `%APPDATA%\WallLift` (общий каталог
+  данных старой и новой версии — настройки и AI-файлы переносятся сами),
+  лог-паттерн `walllift-*.log`, имена файлов `WallLift.csproj`/`.sln`/
+  `.iss`, пространства имён `WallLift.*`, секреты CI `WALLLIFT_CERT_*`.
+- **Иконка:** `Assets/walllift.ico` → **`Assets/reframe.ico`**
+  (генерируется скриптом `scripts/make_icon.py`, 7 фреймов 16–256;
+  PIL/Pillow, без внешних ассетов); подключена в csproj, 7 окнах и
+  инсталляторе.
+- **Инсталлятор переписан под обновление:** ставит в Program Files
+  (admin, UAC) и **сначала удаляет предыдущее** — останавливает процесс
+  `WallLift.exe`, находит все прошлые установки (HKLM/HKCU, любая
+  разрядность, AppId `8D6D72C4…` и др. по DisplayName), удаляет файлы,
+  ярлыки «Пуск»/рабочего стола и ключи удаления, и только потом копирует
+  новое (`PrepareToInstall` в `installer/WallLift.iss`); `%APPDATA%`
+  не трогает. Раньше разные AppId давали **две копии приложения**.
+- **Гейты после переименования:** сборка Debug+Release 0/0, тесты
+  **474/474**, lang 322/322, `js-yaml` 0, e2e `coldstart-args.ps1` —
+  ALL CHECKS PASSED (уже на `Reframe.exe`), установщик собран.
+
 ### Sprint 11 (audit 2026-12-07, closed 2026-12-08; commits `dfd31fa`…`1c7d7f7`)
 
 - Command-line arguments are applied on a cold start too, not only through

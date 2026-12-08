@@ -89,7 +89,7 @@ public class UpdateLaunchValidationTests
 
             var expected = UpdateChecker.ComputeSha256(file);
             var fresh = UpdateChecker.ValidateInstaller(
-                expected, expected, true, "CN=WallLift, O=WallLift");
+                expected, expected, true, "CN=Reframe, O=Reframe");
             Assert.True(fresh.Ok, "an untouched installer must validate");
 
             // "swap" the file while the confirmation dialog is open
@@ -98,7 +98,7 @@ public class UpdateLaunchValidationTests
             var current = UpdateChecker.ComputeSha256(file);
             Assert.NotEqual(expected, current);
             var swapped = UpdateChecker.ValidateInstaller(
-                expected, current, true, "CN=WallLift, O=WallLift");
+                expected, current, true, "CN=Reframe, O=Reframe");
             Assert.False(swapped.Ok, "a mutated installer must be rejected");
         }
         finally

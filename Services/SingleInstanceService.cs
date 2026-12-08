@@ -11,12 +11,12 @@ namespace WallLift.Services;
 
 public static class SingleInstanceService
 {
-    public const string MutexName = "WallLift.SingleInstance.7D2F1B7C";
-    internal const string DefaultPipeName = "WallLift.Activate.7D2F1B7C";
+    public const string MutexName = "Reframe.SingleInstance.7D2F1B7C";
+    internal const string DefaultPipeName = "Reframe.Activate.7D2F1B7C";
 
     /// <summary>
     /// TST-09: tests must never listen on — or connect to — the production
-    /// pipe name: a running WallLift would steal the connection and two
+    /// pipe name: a running Reframe would steal the connection and two
     /// parallel test runs would collide with it. Empty means "production".
     /// </summary>
     internal static string PipeNameOverride { get; set; } = "";
@@ -123,7 +123,7 @@ public static class SingleInstanceService
         }
 
         LogService.Warning(
-            $"Another process already holds the single-instance mutex '{mutexName}': WallLift is " +
+            $"Another process already holds the single-instance mutex '{mutexName}': Reframe is " +
             "either running elsewhere or a local process is squatting the name (SEC-18). This " +
             "launch forwards its arguments through the activation pipe (if reachable) and exits.");
         isPrimary = false;
@@ -144,7 +144,7 @@ public static class SingleInstanceService
         {
             // REL-28: no listener yet (or it is busy) is an expected race
             // during a double launch — a warning, not an application error.
-            LogService.Warning("Could not notify a running WallLift instance: " + ex.Message);
+            LogService.Warning("Could not notify a running Reframe instance: " + ex.Message);
             return false;
         }
     }

@@ -10,7 +10,7 @@ namespace WallLift.Services;
 /// The SHA256 pins used to be checked only by an explicit Verify/Download,
 /// so between that check and <c>Process.Start</c> the binary in
 /// <c>%APPDATA%\WallLift\ai\tools\</c> could be swapped and would still run
-/// (a UAC-bypass-class issue when WallLift is elevated). Every session now
+/// (a UAC-bypass-class issue when Reframe is elevated). Every session now
 /// deep-verifies each pinned tool once, right before its first launch, and
 /// remembers the outcome for the rest of the session.
 ///
@@ -107,7 +107,7 @@ internal static class AiLaunchGuard
         // AI-03: no pin on record (custom tool name) — never hash it.
         if (AssetIntegrity.ExpectedFor(fileName) is null) return false;
 
-        // AI-03: the pins describe WallLift's own install only. Callers
+        // AI-03: the pins describe Reframe's own install only. Callers
         // reach this point after File.Exists, so GetFullPath cannot throw.
         var tools = Path.GetFullPath(AiAssetsService.ToolsDir);
         return full.StartsWith(tools + Path.DirectorySeparatorChar,

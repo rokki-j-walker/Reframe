@@ -8,7 +8,7 @@ namespace WallLift.Tests;
 /// <summary>
 /// FUN-29: command-line arguments used to be forwarded only to an already
 /// running instance (the pipe path). The cold-started instance ignored
-/// <c>e.Args</c> entirely, so <c>WallLift.exe "D:\Photos"</c> did nothing.
+/// <c>e.Args</c> entirely, so <c>Reframe.exe "D:\Photos"</c> did nothing.
 /// The wiring itself lives in App.OnStartup and cannot be exercised without
 /// booting WPF, hence the source-level assertions at the bottom — the same
 /// approach as <see cref="CloseSaveRegressionTests"/>.
@@ -119,7 +119,7 @@ public class ExternalArgumentTests
 
         Assert.True(showIndex >= 0, "window.Show() not found");
         Assert.True(applyIndex >= 0,
-            "cold-start arguments are not applied — WallLift.exe <path> would be silently ignored (FUN-29)");
+            "cold-start arguments are not applied — Reframe.exe <path> would be silently ignored (FUN-29)");
         Assert.True(applyIndex > showIndex,
             "arguments must be applied to the already created main window");
     }

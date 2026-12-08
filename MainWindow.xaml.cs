@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -559,7 +559,7 @@ public partial class MainWindow : Window
 
     private void DefaultFolder_Click(object sender, RoutedEventArgs e)
     {
-        OutputFolderBox.Text = "WallLift_result";
+        OutputFolderBox.Text = "Reframe_result";
     }
 
     private void Mode_Changed(object sender, RoutedEventArgs e)
@@ -664,7 +664,7 @@ public partial class MainWindow : Window
         WidthBox.Text = "2560";
         HeightBox.Text = "1080";
         QualityBox.Text = "100";
-        OutputFolderBox.Text = "WallLift_result";
+        OutputFolderBox.Text = "Reframe_result";
         KeepOriginalCheck.IsChecked = true;
         OverwriteCheck.IsChecked = false;
         AdvancedMonitoringCheck.IsChecked = true;

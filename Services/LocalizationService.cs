@@ -24,7 +24,7 @@ public sealed class LocalizationService : INotifyPropertyChanged
     private readonly Dictionary<string, string> _messages = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, string> BuiltInFallback = new(StringComparer.Ordinal)
     {
-        ["app.settings_title"] = "WallLift - Settings",
+        ["app.settings_title"] = "Reframe - Settings",
         ["common.close"] = "Close",
         ["common.cancel"] = "Cancel",
         ["common.error"] = "Error",
@@ -138,7 +138,7 @@ public sealed class LocalizationService : INotifyPropertyChanged
     private static string LangDir => Path.Combine(AppContext.BaseDirectory, "lang");
 
     /// <summary>
-    /// True when <paramref name="text"/> is a message produced by WallLift's
+    /// True when <paramref name="text"/> is a message produced by Reframe's
     /// own localization for the current language (LOC-03). Used to tell an
     /// already-localized exception message apart from a raw framework one.
     /// </summary>

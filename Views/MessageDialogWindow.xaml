@@ -4,7 +4,7 @@
         xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Style="{StaticResource AppFixedWindow}"
-        Icon="/WallLift;component/Assets/walllift.ico"
+        Icon="/Reframe;component/Assets/reframe.ico"
         Width="520" MaxHeight="720"
         SizeToContent="Height"
         ResizeMode="NoResize"

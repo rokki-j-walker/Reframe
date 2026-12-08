@@ -115,7 +115,7 @@ public partial class App : System.Windows.Application
 
         // FUN-29: the cold-started instance must honour its own command line.
         // Previously e.Args was only ever forwarded to a *running* instance
-        // through the pipe, so `WallLift.exe "D:\Photos"` on a cold start was
+        // through the pipe, so `Reframe.exe "D:\Photos"` on a cold start was
         // silently ignored. Apply it before the pending pipe activation: that
         // one arrived later in time, so on a conflict the newer intent wins.
         if (e.Args.Length > 0)

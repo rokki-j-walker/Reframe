@@ -29,7 +29,7 @@ public class UpdateInfo
 
 public static class UpdateChecker
 {
-    private const string ApiUrl = "https://api.github.com/repos/rokki-j-walker/WallLift/releases/latest";
+    private const string ApiUrl = "https://api.github.com/repos/rokki-j-walker/Reframe/releases/latest";
 
     private static readonly HttpClient Http = CreateClient();
 
@@ -38,7 +38,7 @@ public static class UpdateChecker
     private static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("WallLift");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Reframe");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }
@@ -546,7 +546,7 @@ public static class UpdateChecker
     ///
     /// NOTE (UPD-03): the numeric-tail rule deviates from SemVer §11 on
     /// purpose — SemVer compares a purely alphanumeric identifier strictly
-    /// lexically, which would make "beta10" &lt; "beta2". WallLift keeps
+    /// lexically, which would make "beta10" &lt; "beta2". Reframe keeps
     /// the human-friendly counter order ("beta10" &gt; "beta2"); this is a
     /// documented deviation, not SemVer-conformant behaviour.
     /// </summary>
@@ -632,17 +632,17 @@ public static class UpdateChecker
     /// Publisher pin for update installers (SEC-02/SEC-03). The signature
     /// subject must contain an exact <c>CN=</c> or <c>O=</c> equal to
     /// <see cref="ExpectedPublisher"/> — substrings such as
-    /// <c>CN=NotWallLift</c> or <c>CN=WallLift Project</c> are rejected.
+    /// <c>CN=NotReframe</c> or <c>CN=Reframe Project</c> are rejected.
     /// </summary>
-    public const string ExpectedPublisher = "WallLift";
+    public const string ExpectedPublisher = "Reframe";
 
     private static readonly string[] PublisherAttributes = { "CN", "O" };
 
     /// <summary>
     /// SEC-14: SHA1 thumbprint of the expected *signing certificate*. Empty
-    /// until the WallLift certificate exists — once the CI secrets provide
+    /// until the Reframe certificate exists — once the CI secrets provide
     /// one, fill it here so a foreign certificate whose subject happens to
-    /// read <c>CN=WallLift</c> (another company/jurisdiction) is rejected;
+    /// read <c>CN=Reframe</c> (another company/jurisdiction) is rejected;
     /// the subject comparison then only remains a secondary check.
     /// SEC-17: assigning it is a release-checklist step
     /// (docs/release-checklist.md) — CI pins the *subject*, this pins the

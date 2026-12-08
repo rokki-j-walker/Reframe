@@ -7,7 +7,7 @@ public class AppSettings
     public int MinHeight { get; set; } = 1080;
     public int JpegQuality { get; set; } = 100;
     public string OutputFormat { get; set; } = "jpg";
-    public string OutputFolderName { get; set; } = "WallLift_result";
+    public string OutputFolderName { get; set; } = "Reframe_result";
     public string? OutputBaseDir { get; set; }
     public bool UseAi { get; set; }
     public bool UseThreads { get; set; } = true;

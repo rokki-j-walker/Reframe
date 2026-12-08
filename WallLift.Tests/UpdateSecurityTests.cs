@@ -13,7 +13,7 @@ public class UpdateSecurityTests
     [Fact]
     public void MissingHash_IsRejected()
     {
-        var result = UpdateChecker.ValidateInstaller(null, Hash, true, "CN=WallLift");
+        var result = UpdateChecker.ValidateInstaller(null, Hash, true, "CN=Reframe");
         Assert.False(result.Ok);
         Assert.Equal("update.reject.no_hash", result.Key);
     }
@@ -21,7 +21,7 @@ public class UpdateSecurityTests
     [Fact]
     public void EmptyHash_IsRejected()
     {
-        var result = UpdateChecker.ValidateInstaller("", Hash, true, "CN=WallLift");
+        var result = UpdateChecker.ValidateInstaller("", Hash, true, "CN=Reframe");
         Assert.False(result.Ok);
         Assert.Equal("update.reject.no_hash", result.Key);
     }
@@ -29,7 +29,7 @@ public class UpdateSecurityTests
     [Fact]
     public void HashMismatch_IsRejected()
     {
-        var result = UpdateChecker.ValidateInstaller(Hash, Other, true, "CN=WallLift");
+        var result = UpdateChecker.ValidateInstaller(Hash, Other, true, "CN=Reframe");
         Assert.False(result.Ok);
         Assert.Equal("update.reject.hash_mismatch", result.Key);
     }
@@ -53,23 +53,23 @@ public class UpdateSecurityTests
     [Fact]
     public void TrustedPublisher_IsAccepted()
     {
-        var result = UpdateChecker.ValidateInstaller(Hash, Hash, true, "CN=WallLift, O=WallLift, C=US");
+        var result = UpdateChecker.ValidateInstaller(Hash, Hash, true, "CN=Reframe, O=Reframe, C=US");
         Assert.True(result.Ok);
         Assert.Equal("", result.Key);
     }
 
     [Theory]
-    [InlineData("CN=WallLift", true)]
-    [InlineData("cn=walllift", true)]
-    [InlineData("CN=WallLift, O=WallLift, C=US", true)]
-    [InlineData("CN=Some Vendor, O=WallLift", true)]
+    [InlineData("CN=Reframe", true)]
+    [InlineData("cn=reframe", true)]     // the pin compares case-insensitively
+    [InlineData("CN=Reframe, O=Reframe, C=US", true)]
+    [InlineData("CN=Some Vendor, O=Reframe", true)]
     // SEC-03: substrings and look-alikes must be rejected.
-    [InlineData("CN=WallLift Project", false)]
-    [InlineData("CN=NotWallLift", false)]
+    [InlineData("CN=Reframe Project", false)]
+    [InlineData("CN=NotReframe", false)]
     [InlineData("CN=Evil WallLift", false)]
-    [InlineData("CN=WallLiftish", false)]
+    [InlineData("CN=Reframeish", false)]
     [InlineData("CN=AWallLift", false)]
-    [InlineData("O=WallLift Project", false)]
+    [InlineData("O=Reframe Project", false)]
     [InlineData("OU=WallLift, CN=Other", false)]
     [InlineData("CN=abc\\, WallLift", false)]
     [InlineData("CN=", false)]
@@ -85,7 +85,7 @@ public class UpdateSecurityTests
     public void EscapedCommaDoesNotSplitAttributes()
     {
         // "CN=Foo\, WallLift" is a single CN whose value is "Foo, WallLift"
-        // — it must not be mistaken for a CN=WallLift attribute.
+        // — it must not be mistaken for a CN=Reframe attribute.
         var parts = UpdateChecker.ParseDistinguishedName(@"CN=Foo\, WallLift").ToList();
         Assert.Single(parts);
         Assert.Equal("CN", parts[0].Key);
@@ -96,14 +96,14 @@ public class UpdateSecurityTests
     [Fact]
     public void TrustedPublisherIsAccepted()
     {
-        var result = UpdateChecker.ValidateInstaller(Hash, Hash, true, "CN=WallLift, O=WallLift");
+        var result = UpdateChecker.ValidateInstaller(Hash, Hash, true, "CN=Reframe, O=Reframe");
         Assert.True(result.Ok);
     }
 
     [Fact]
     public void SubstringPublisherIsRejectedByValidateInstaller()
     {
-        var result = UpdateChecker.ValidateInstaller(Hash, Hash, true, "CN=WallLift Project");
+        var result = UpdateChecker.ValidateInstaller(Hash, Hash, true, "CN=Reframe Project");
         Assert.False(result.Ok);
         Assert.Equal("update.reject.publisher", result.Key);
     }
@@ -112,7 +112,7 @@ public class UpdateSecurityTests
     public void HashComparisonIsCaseInsensitive()
     {
         var upper = Hash.ToUpperInvariant();
-        var result = UpdateChecker.ValidateInstaller(upper, Hash, true, "CN=WallLift");
+        var result = UpdateChecker.ValidateInstaller(upper, Hash, true, "CN=Reframe");
         Assert.True(result.Ok);
     }
 

@@ -11,7 +11,7 @@
 | `min_height` | int | 1080 | Минимальная высота |
 | `jpeg_quality` | int | 100 | Качество JPG/WEBP (1–100) |
 | `output_format` | string | jpg | `keep/jpg/png/webp/bmp/tiff` |
-| `output_folder_name` | string | WallLift_result | Имя папки результата |
+| `output_folder_name` | string | Reframe_result | Имя папки результата |
 | `output_base_dir` | string | null | Явно выбранная базовая папка результата для конкретного запуска; читается при загрузке, но при **любом** сохранении удаляется из файла (`SaveSettings` → `root.Remove`), поэтому в `settings.json` не живёт |
 | `process_mode` | string | threads | `normal/threads/ai` |
 | `max_workers` | int | 4 | Потоки (1–64) |

@@ -1,5 +1,5 @@
 param(
-    [string]$Exe = "..\bin\Debug\net8.0-windows\WallLift.exe"
+    [string]$Exe = "..\bin\Debug\net8.0-windows\Reframe.exe"
 )
 
 $ErrorActionPreference = "Stop"

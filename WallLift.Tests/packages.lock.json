@@ -190,7 +190,7 @@
           "xunit.extensibility.core": "[2.9.2]"
         }
       },
-      "walllift": {
+      "Reframe": {
         "type": "Project",
         "dependencies": {
           "MaterialDesignThemes": "[5.4.0, )",

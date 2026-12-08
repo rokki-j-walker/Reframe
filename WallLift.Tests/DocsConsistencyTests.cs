@@ -67,7 +67,7 @@ public class DocsConsistencyTests
         // actually exists for this project's TargetFramework.
         Assert.Contains("dotnet build WallLift.csproj", readme);
         var tfm = TargetFramework();
-        Assert.Contains($".\\bin\\Debug\\{tfm}\\WallLift.exe", readme);
+        Assert.Contains($".\\bin\\Debug\\{tfm}\\Reframe.exe", readme);
 
         // Both publish profiles exist — the README used to claim x64 only.
         Assert.Contains("win-arm64", readme);
@@ -247,7 +247,7 @@ public class DocsConsistencyTests
         Assert.Contains("уже запущен", guide);
         var lang = Read("lang", "en.json");
         Assert.Contains("\"app.already_running\"", lang);
-        Assert.Contains("WallLift is already running", lang);
+        Assert.Contains("Reframe is already running", lang);
     }
 
     [Fact]

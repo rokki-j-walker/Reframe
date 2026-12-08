@@ -1,7 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- WallLift light palette. -->
+    <!-- Reframe light palette. -->
 
     <SolidColorBrush x:Key="AppWindowBackgroundBrush" Color="#F4F5F7" />
     <SolidColorBrush x:Key="AppSurfaceBrush" Color="#FFFFFF" />

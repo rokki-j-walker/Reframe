@@ -68,7 +68,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: WallLift-win-x64
+          name: Reframe-win-x64
           path: bin/Release/net8.0-windows/publish/win-x64/
 
   installer:
@@ -141,7 +141,7 @@ jobs:
         shell: pwsh
         run: |
           # BLD-17: the installer version follows the csproj (the release
-          # source of truth) instead of the hardcoded literal in WallLift.iss.
+          # source of truth) instead of the hardcoded literal in WallLift.iss (file name kept).
           # DOC-16: prefer InformationalVersion (the label the app shows and
           # the tag carries) over <Version>, which may hold a NuGet-only
           # spelling of the same release (0.1.5-a for the old 0.1.5a).
@@ -175,7 +175,7 @@ jobs:
             "signed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             exit 0
           }
-          $certPath = Join-Path $env:RUNNER_TEMP "walllift.pfx"
+          $certPath = Join-Path $env:RUNNER_TEMP "reframe.pfx"
           try {
             [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:BASE64_CERT))
             # BLD-21: no Exportable flag — Set-AuthenticodeSignature uses the
@@ -204,11 +204,11 @@ jobs:
             # SEC-17: the client pins the signer by CN=/O= (and, once
             # ExpectedPublisherThumbprint is set, by thumbprint), but CI used
             # to check only $sig.Status. A certificate from any CA whose
-            # subject merely reads CN=WallLift would sign the release, every
+            # subject merely reads CN=Reframe would sign the release, every
             # client would accept it today, and the pin would only start
             # rejecting updates after the mismatch was discovered in the wild.
-            # Fail here instead: the subject must be an exact CN=WallLift or
-            # O=WallLift, mirroring UpdateChecker.IsTrustedPublisher.
+            # Fail here instead: the subject must be an exact CN=Reframe or
+            # O=Reframe, mirroring UpdateChecker.IsTrustedPublisher.
             $subjectOk = $false
             foreach ($part in "$($sig.SignerCertificate.Subject)".Split(',')) {
               $pair = $part.Trim()
@@ -216,12 +216,12 @@ jobs:
               if ($eq -lt 1) { continue }
               $key = $pair.Substring(0, $eq).Trim()
               $value = $pair.Substring($eq + 1).Trim()
-              if (($key -ieq "CN" -or $key -ieq "O") -and $value -ieq "WallLift") {
+              if (($key -ieq "CN" -or $key -ieq "O") -and $value -ieq "Reframe") {
                 $subjectOk = $true
               }
             }
             if (-not $subjectOk) {
-              throw "SEC-17: signer subject must contain CN=WallLift or O=WallLift, got: $($sig.SignerCertificate.Subject)"
+              throw "SEC-17: signer subject must contain CN=Reframe or O=Reframe, got: $($sig.SignerCertificate.Subject)"
             }
           }
 
@@ -238,7 +238,7 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: WallLift-installer
+          name: Reframe-installer
           path: |
             installer/Output/*-setup-windows-x64.exe
             installer/Output/SHA256SUMS.txt
@@ -249,7 +249,7 @@ jobs:
           $file = Get-ChildItem installer\Output\*-setup-windows-x64.exe | Select-Object -First 1
           $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $lines = @(
-            "### WallLift installer",
+            "### Reframe installer",
             "",
             "- File: $($file.Name)",
             "- SHA256: $hash",

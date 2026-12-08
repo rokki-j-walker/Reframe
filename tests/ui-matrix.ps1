@@ -30,7 +30,7 @@
   powershell -ExecutionPolicy Bypass -File tests\ui-matrix.ps1 -UpdateBaseline
 #>
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot '..\bin\Debug\net8.0-windows\WallLift.exe'),
+    [string]$Exe = (Join-Path $PSScriptRoot '..\bin\Debug\net8.0-windows\Reframe.exe'),
     [string]$OutRoot = (Join-Path $PSScriptRoot 'ui-matrix-output'),
     [string]$Baseline = (Join-Path $PSScriptRoot 'ui-matrix-baseline'),
     [int]$Screen = 2,
@@ -112,7 +112,7 @@ function Assert-InsideScreen([string]$tag, [IntPtr]$hWnd) {
     if ($script:CheckSecondary) {
         $sc = [System.Windows.Forms.Screen]::FromHandle($hWnd)
         if ($null -ne $sc -and $sc.Primary) {
-            Fail "$tag`: on primary monitor '$($sc.DeviceName)', expected the secondary screen (WALLLIFT_TEST_SCREEN=$Screen)"
+            Fail "$tag`: on primary monitor '$($sc.DeviceName)', expected the secondary screen (REFRAME_TEST_SCREEN=$Screen)"
         } elseif ($null -ne $sc) {
             Pass "$tag on secondary monitor $($sc.DeviceName)"
         }
@@ -187,7 +187,7 @@ function Write-SandboxSettings([string]$dir, [string]$lang, [string]$theme) {
 
 function Start-App([string]$exe, [string]$appData) {
     $env:APPDATA = $appData
-    $env:WALLLIFT_TEST_SCREEN = "$Screen"
+    $env:REFRAME_TEST_SCREEN = "$Screen"
     $p = Start-Process -FilePath $exe -PassThru
     $script:ProcessId = $p.Id
     for ($i = 0; $i -lt 40; $i++) {
@@ -378,7 +378,7 @@ function Compare-ToBaseline() {
 Write-Host "WallLift P0 UI matrix (BLD-06)"
 Write-Host "  exe    : $Exe"
 Write-Host "  output : $OutRoot"
-Write-Host "  screen : $Screen (WALLLIFT_TEST_SCREEN)"
+Write-Host "  screen : $Screen (REFRAME_TEST_SCREEN)"
 if (-not (Test-Path $Exe)) { throw "Not found: $Exe - build first (dotnet build WallLift.sln -c Debug)" }
 
 if (Test-Path $OutRoot) { Remove-Item -Recurse -Force $OutRoot }
@@ -388,7 +388,7 @@ New-Item -ItemType Directory -Force -Path $OutRoot | Out-Null
 Write-Host "`n=== first launch ==="
 $flData = Join-Path $env:TEMP ('wl_matrix_fl_' + [Guid]::NewGuid().ToString('N'))
 $env:APPDATA = $flData
-$env:WALLLIFT_TEST_SCREEN = "$Screen"
+$env:REFRAME_TEST_SCREEN = "$Screen"
 $flProcess = Start-Process -FilePath $Exe -PassThru
 $script:ProcessId = $flProcess.Id
 try {

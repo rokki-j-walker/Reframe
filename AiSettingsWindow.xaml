@@ -5,7 +5,7 @@
         xmlns:loc="clr-namespace:WallLift.Services"
         Style="{StaticResource AppFixedWindow}"
         Title="{loc:Loc settings.ai.dialog_title}"
-        Icon="Assets/walllift.ico"
+        Icon="Assets/reframe.ico"
         Width="560" Height="580"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         ResizeMode="NoResize">

@@ -1,7 +1,7 @@
 <#
   FUN-29 e2e: command-line arguments must reach the main window.
 
-    A. Cold start  — `WallLift.exe <folder>` on a not-running app fills the
+    A. Cold start  — `Reframe.exe <folder>` on a not-running app fills the
        source path. Before the fix e.Args was only ever forwarded to an
        *already running* instance through the pipe, so this was ignored.
     B. Pipe route  — a second launch while the app runs must behave exactly
@@ -43,7 +43,7 @@ public static class ColdStart {
 '@
 
 if (-not $Exe) {
-    $Exe = Join-Path $PSScriptRoot "..\bin\Debug\net8.0-windows\WallLift.exe"
+    $Exe = Join-Path $PSScriptRoot "..\bin\Debug\net8.0-windows\Reframe.exe"
 }
 $exePath = (Resolve-Path $Exe).Path
 
@@ -57,7 +57,7 @@ if ($Screen -ge 2 -and -not $hasSecondary) {
 # arguments (and receive them in its own, non-sandboxed session).
 $running = @(Get-Process -Name "WallLift" -ErrorAction SilentlyContinue)
 if ($running.Count -gt 0) {
-    throw "WallLift is already running (PID $($running[0].Id)) — close it before this check."
+    throw "Reframe is already running (PID $($running[0].Id)) — close it before this check."
 }
 
 $sandbox = Join-Path ([System.IO.Path]::GetTempPath()) `
@@ -69,7 +69,7 @@ $settingsDir = Join-Path $sandbox "WallLift"
 $settingsFile = Join-Path $settingsDir "settings.json"
 
 $oldAppData = $env:APPDATA
-$oldScreen = $env:WALLLIFT_TEST_SCREEN
+$oldScreen = $env:REFRAME_TEST_SCREEN
 $processes = New-Object 'System.Collections.Generic.List[object]'
 
 function Start-WallLift([string[]]$arguments) {
@@ -153,7 +153,7 @@ try {
         '{"schema_version":3,"language":"en","appearance_mode":"Dark","save_settings":true,"last_folder":""}'
 
     $env:APPDATA = $sandbox
-    $env:WALLLIFT_TEST_SCREEN = "$Screen"
+    $env:REFRAME_TEST_SCREEN = "$Screen"
 
     # --- A. cold start with a folder argument ---
     $a = Start-WallLift @($folderA)
@@ -204,7 +204,7 @@ finally {
         } catch { }
     }
     $env:APPDATA = $oldAppData
-    $env:WALLLIFT_TEST_SCREEN = $oldScreen
+    $env:REFRAME_TEST_SCREEN = $oldScreen
     try {
         if (Test-Path $sandbox) { Remove-Item $sandbox -Recurse -Force }
     } catch { }

@@ -307,11 +307,11 @@ public sealed class ImageProcessor : IDisposable
     };
 
     /// <summary>
-    /// IMG-03: a Kill()/crash of WallLift skips the <c>finally</c> that removes
+    /// IMG-03: a Kill()/crash of Reframe skips the <c>finally</c> that removes
     /// <c>%TEMP%\walllift_ai_<guid>\</c> and its result PNG, so a single
     /// interrupted run can leave hundreds of MB behind. Startup sweeps entries
     /// older than <paramref name="minAge"/>; younger entries are left alone —
-    /// a parallel WallLift instance may be using them right now.
+    /// a parallel Reframe instance may be using them right now.
     /// </summary>
     /// <returns>The number of removed entries (for logging/tests).</returns>
     internal static int SweepStaleTempFiles(TimeSpan minAge)
@@ -407,7 +407,7 @@ public sealed class ImageProcessor : IDisposable
     private string GetResultDir()
     {
         var folder = string.IsNullOrWhiteSpace(Settings.OutputFolderName)
-            ? "WallLift_result"
+            ? "Reframe_result"
             : Settings.OutputFolderName.Trim();
 
         if (folder is "." or ".." || folder.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)

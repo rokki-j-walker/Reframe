@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <ApplicationIcon>Assets\walllift.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\reframe.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
 
     <!-- NuGet/MSBuild require SemVer grammar in <Version>; InformationalVersion
@@ -16,11 +16,17 @@
     <AssemblyVersion>0.1.6.0</AssemblyVersion>
     <FileVersion>0.1.6.0</FileVersion>
     <InformationalVersion>0.1.6</InformationalVersion>
-    <Company>WallLift</Company>
-    <Product>WallLift</Product>
-    <Description>WallLift — prepare wallpapers and batch-process images.</Description>
-    <Copyright>Copyright © WallLift</Copyright>
-    <RepositoryUrl>https://github.com/rokki-j-walker/WallLift</RepositoryUrl>
+    <!-- Product identity: the app is "Reframe" (renamed from WallLift on
+         2026-12-08). AssemblyName drives the exe name and pack URIs;
+         namespaces stay WallLift.* on purpose — they are code-internal and
+         renaming them would churn every file for no user-visible gain. -->
+    <AssemblyName>Reframe</AssemblyName>
+    <RootNamespace>WallLift</RootNamespace>
+    <Company>Reframe</Company>
+    <Product>Reframe</Product>
+    <Description>Reframe — fit wallpapers and batch-process images.</Description>
+    <Copyright>Copyright © Reframe</Copyright>
+    <RepositoryUrl>https://github.com/rokki-j-walker/Reframe</RepositoryUrl>
 
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisLevel>latest</AnalysisLevel>
@@ -47,8 +53,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Remove="Assets\walllift.ico" />
-    <Resource Include="Assets\walllift.ico" />
+    <None Remove="Assets\reframe.ico" />
+    <Resource Include="Assets\reframe.ico" />
   </ItemGroup>
 
   <ItemGroup>
@@ -63,7 +69,7 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <!-- BLD-18: no Themes\*.xaml entry here on purpose — with UseWPF=true
-         .xaml files compile into Page/BAML (WallLift.g.resources), so a
+         .xaml files compile into Page/BAML (Reframe.g.resources), so a
          CopyToOutputDirectory for them would never fire and would only
          mislead anyone adding an integrity check on loose theme files. -->
   </ItemGroup>

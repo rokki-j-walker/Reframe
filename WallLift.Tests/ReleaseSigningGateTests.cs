@@ -55,9 +55,9 @@ public class ReleaseSigningGateTests
 
         Assert.Contains("SignerCertificate.Subject", step);
         Assert.Contains("$subjectOk", step);
-        Assert.Contains("-ieq \"WallLift\"", step);
+        Assert.Contains("-ieq \"Reframe\"", step);
         Assert.Contains("throw \"SEC-17:", step);
-        Assert.Contains("CN=WallLift or O=WallLift", step);
+        Assert.Contains("CN=Reframe or O=Reframe", step);
     }
 
     [Fact]
@@ -92,8 +92,8 @@ public class ReleaseSigningGateTests
     {
         var checklist = Read("docs", "release-checklist.md");
 
-        Assert.Contains("CN=WallLift", checklist);
-        Assert.Contains("O=WallLift", checklist);
+        Assert.Contains("CN=Reframe", checklist);
+        Assert.Contains("O=Reframe", checklist);
         Assert.Contains("SignerCertificate.Subject", checklist);
         // The consequence has to be spelled out, not implied.
         Assert.Contains("все клиенты", checklist);
@@ -114,7 +114,7 @@ public class ReleaseSigningGateTests
     {
         // SEC-17 needs *both*: subject requirement and pin activation.
         var checklist = Read("docs", "release-checklist.md");
-        var subject = checklist.IndexOf("CN=WallLift", StringComparison.Ordinal);
+        var subject = checklist.IndexOf("CN=Reframe", StringComparison.Ordinal);
         var thumbprint = checklist.IndexOf("ExpectedPublisherThumbprint", StringComparison.Ordinal);
 
         Assert.True(subject >= 0, "the subject step is missing");

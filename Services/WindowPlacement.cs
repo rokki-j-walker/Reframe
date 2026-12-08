@@ -8,7 +8,7 @@ using System.Windows.Interop;
 namespace WallLift.Services;
 
 /// <summary>
-/// Optional test-only placement. Set WALLLIFT_TEST_SCREEN=2 to open the main
+/// Optional test-only placement. Set REFRAME_TEST_SCREEN=2 to open the main
 /// window on the first non-primary monitor. Normal launches keep the saved
 /// position and are not forced onto a secondary display.
 /// </summary>
@@ -186,7 +186,7 @@ public static class WindowPlacement
 
     public static void ApplyTestScreenIfRequested(Window window)
     {
-        var setting = Environment.GetEnvironmentVariable("WALLLIFT_TEST_SCREEN");
+        var setting = Environment.GetEnvironmentVariable("REFRAME_TEST_SCREEN");
         if (setting is not ("2" or "secondary" or "Secondary")) return;
 
         window.SourceInitialized += (_, _) =>

@@ -1,6 +1,6 @@
-# WallLift (C# / WPF)
+# Reframe (C# / WPF)
 
-WallLift — приложение для подготовки обоев и пакетной обработки изображений: изменение размера с сохранением пропорций, копирование оригиналов, многопоточная обработка, AI-апскейл Real-ESRGAN, локализация en/ru, темы Light/Dark.
+Reframe - приложение для подготовки обоев и пакетной обработки изображений: изменение размера с сохранением пропорций, копирование оригиналов, многопоточная обработка, AI-апскейл Real-ESRGAN, локализация en/ru, темы Light/Dark.
 
 ## Требования
 
@@ -20,10 +20,10 @@ dotnet build WallLift.csproj
 
 ```powershell
 dotnet build WallLift.csproj
-.\bin\Debug\net8.0-windows\WallLift.exe
+.\bin\Debug\net8.0-windows\Reframe.exe
 ```
 
-`WallLift.lnk` в репозитории **не хранится**: `*.lnk` входит в `.gitignore`,
+`Reframe.lnk` в репозитории **не хранится**: `*.lnk` входит в `.gitignore`,
 поэтому после клона ярлыка здесь нет и команда с ним падает с «Cannot find
 path». Запускайте `.exe` (можно создать собственный ярлык на этот `.exe` — он
 останется локальным и в индекс не попадёт).
@@ -46,7 +46,7 @@ dotnet publish WallLift.csproj -c Release -p:PublishProfile=win-arm64
 ```
 
 Оба профайла self-contained. Установщик собирается только под x64:
-`installer\Output\WallLift-<version>-setup-windows-x64.exe`; версия берётся из
+`installer\Output\Reframe-<version>-setup-windows-x64.exe`; версия берётся из
 `WallLift.csproj` (скрипт передаёт её в Inno Setup как `/DMyAppVersion`).
 
 ## Структура

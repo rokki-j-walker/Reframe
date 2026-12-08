@@ -33,7 +33,7 @@ public sealed class UserMessageException : Exception
 
 /// <summary>
 /// Marker for exceptions whose <see cref="Exception.Message"/> is already
-/// localized by WallLift (LOC-04). Framework/Skia code throws plain
+/// localized by Reframe (LOC-04). Framework/Skia code throws plain
 /// <see cref="InvalidOperationException"/> with English text; only this type
 /// is trusted as a localized summary.
 /// </summary>
@@ -110,7 +110,7 @@ public static class ErrorLocalizer
             case OperationCanceledException:
                 return LocalizationService.T("common.error_cancelled_or_timeout");
             case LocalizedMessageException localized:
-                // LOC-04: an explicit marker — WallLift produced this text.
+                // LOC-04: an explicit marker — Reframe produced this text.
                 // LOC-05: Describe() routes here too, so a failed start
                 // shows the marker's concrete reason, not a generic error.
                 return localized.Message;

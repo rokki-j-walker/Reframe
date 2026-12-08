@@ -83,7 +83,7 @@ public static class AiAssetsService
     private static HttpClient CreateHttpClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("WallLift");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Reframe");
         return client;
     }
 

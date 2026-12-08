@@ -14,7 +14,7 @@
 ```powershell
 dotnet build WallLift.csproj
 dotnet test WallLift.Tests\WallLift.Tests.csproj
-.\bin\Debug\net8.0-windows\WallLift.exe
+.\bin\Debug\net8.0-windows\Reframe.exe
 ```
 
 Не используйте `dotnet run` для обычного запуска: появляется консольный хост `dotnet`.
