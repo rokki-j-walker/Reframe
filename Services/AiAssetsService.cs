@@ -35,7 +35,11 @@ public static class AiAssetsService
     public const string ModelsUrl =
         "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/" + ModelsAsset;
     public const string StyleAnalyzerUrl =
-        "https://github.com/rokki-j-walker/Reframe/releases/download/v0.1.4/" + StyleAnalyzerAsset;
+        // The style analyzer ships from the current release: the old
+        // v0.1.4 release is a draft since 2026-12-09 (Python releases are
+        // hidden) and returns 404 to anonymous downloads. The asset file
+        // name keeps its own version (0.1.4) - it is pinned by hash.
+        "https://github.com/rokki-j-walker/Reframe/releases/download/v0.1.6/" + StyleAnalyzerAsset;
 
     public const string ClipRepo = "openai/clip-vit-base-patch32";
     public const string ClipFolderName = "clip-vit-base-patch32";
