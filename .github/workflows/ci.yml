@@ -20,12 +20,20 @@ jobs:
           dotnet-version: "8.0.x"
 
       - name: Restore
-        # BLD-13: restore must know the publish RID — a plain restore leaves
-        # the assets file without net8.0-windows/win-x64 and the later
+        # BLD-22: validate both committed lock files first (plain graphs) —
+        # this is what makes CI fail when a package drifts (NU1004). The
+        # publish RID restore comes last: it may rewrite packages.lock.json in
+        # the workspace, and that RID variant is never committed (a plain
+        # local `dotnet build` must not dirty the tree either).
+        # BLD-13: the RID restore must stay — a plain restore leaves the assets
+        # file without net8.0-windows/win-x64 and the later
         # `publish --no-restore` fails with NETSDK1047.
         # BLD-19: this used to be `//` on the middle line, which is not a YAML
         # comment — GitHub rejected the whole workflow and no job ever ran.
-        run: dotnet restore WallLift.csproj -p:PublishProfile=win-x64
+        run: |
+          dotnet restore WallLift.csproj --locked-mode
+          dotnet restore WallLift.Tests\WallLift.Tests.csproj --locked-mode
+          dotnet restore WallLift.csproj -p:PublishProfile=win-x64
 
       - name: Validate workflow
         # The file itself is parsed by GitHub before anything runs, so this

@@ -178,6 +178,26 @@ public class SingleInstanceSquatTests : IDisposable
         Assert.Contains("_ownsSingleInstanceMutex", code);
     }
 
+    [Fact]
+    public void AFreshNameYieldsAPrimaryMutex()
+    {
+        // Case 1 of ClaimInstanceMutex: nobody had the name — the ordinary
+        // startup path. It had no coverage at all, which is what dragged the
+        // class from 100% to 81% after the SEC-18 rewrite.
+        var name = "WallLift.Tests.Fresh." + Guid.NewGuid().ToString("N");
+        var mutex = SingleInstanceService.ClaimInstanceMutex(name, out var isPrimary);
+        try
+        {
+            Assert.True(isPrimary, "a brand-new mutex must make this instance primary");
+            // initiallyOwned: true — the creator owns it immediately.
+            Assert.True(mutex.WaitOne(TimeSpan.Zero), "the creator must own the mutex");
+        }
+        finally
+        {
+            mutex.Dispose();
+        }
+    }
+
     private static string ProjectRoot
     {
         get

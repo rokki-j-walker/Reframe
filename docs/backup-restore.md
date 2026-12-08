@@ -12,7 +12,7 @@ Backup: `%APPDATA%\WallLift\settings.json.bak` — предыдущая удач
 
 | Файл | Когда появляется |
 |---|---|
-| `settings.json.tmp` | во время атомарной записи; удаляется сразу после неё |
+| `settings.json.tmp-<guid>` | во время атомарной записи; удаляется сразу после неё (у каждого писателя свой временный файл — `REG-10`) |
 | `settings.json.corrupt-<timestamp>` | только если в `settings.json` неправильный JSON |
 | `settings.json.legacy.json` | разовый архив старых ключей Python-эры (`REG-03`); на работу не влияет |
 
