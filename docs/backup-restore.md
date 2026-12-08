@@ -2,9 +2,9 @@
 
 ## Где лежит
 
-`%APPDATA%\WallLift\settings.json`
+`%APPDATA%\Reframe\settings.json`
 
-Backup: `%APPDATA%\WallLift\settings.json.bak` — предыдущая удачная копия.
+Backup: `%APPDATA%\Reframe\settings.json.bak` — предыдущая удачная копия.
 Обновляется при каждом сохранении (атомарная запись: временный файл +
 `File.Replace`), поэтому содержит настройки **предыдущего** сохранения.
 
@@ -50,12 +50,12 @@ Backup: `%APPDATA%\WallLift\settings.json.bak` — предыдущая удач
 Удалите **оба** файла:
 
 ```powershell
-Remove-Item "$env:APPDATA\WallLift\settings.json",
-            "$env:APPDATA\WallLift\settings.json.bak" -ErrorAction SilentlyContinue
+Remove-Item "$env:APPDATA\Reframe\settings.json",
+            "$env:APPDATA\Reframe\settings.json.bak" -ErrorAction SilentlyContinue
 ```
 
 При следующем запуске появится выбор языка, остальные настройки — по
-умолчанию. AI-ассеты в `%APPDATA%\WallLift\ai` останутся.
+умолчанию. AI-ассеты в `%APPDATA%\Reframe\ai` останутся.
 
 ## Ручное восстановление из backup
 

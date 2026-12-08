@@ -50,7 +50,7 @@ public sealed class SettingsDirCacheTests : IDisposable
     {
         UseNewSandbox();
 
-        // Warm both paths: the first access migrates/creates the settings
+        // Warm both paths: the first access creates the settings
         // directory, the first line creates the log folder.
         _ = SettingsStorage.SettingsDir;
         LogService.Info("perf14-warmup");
@@ -77,7 +77,7 @@ public sealed class SettingsDirCacheTests : IDisposable
         var second = UseNewSandbox();
         var secondDir = SettingsStorage.SettingsDir;
 
-        Assert.Equal(Path.Combine(second, "WallLift"), secondDir);
+        Assert.Equal(Path.Combine(second, "Reframe"), secondDir);
         Assert.NotEqual(firstDir, secondDir);
 
         // The cache key is the APPDATA value itself: switching back must
@@ -88,18 +88,26 @@ public sealed class SettingsDirCacheTests : IDisposable
     }
 
     [Fact]
-    public void LegacyImageSizerFolderIsMigratedOnFirstResolution()
+    public void LegacyFoldersAreIgnoredOnFirstResolution()
     {
+        // 2026-12-08: compatibility with legacy profiles was dropped on
+        // purpose — the resolver creates a clean Reframe folder and must
+        // not pull old data in (neither ImageSizer nor WallLift).
         var sandbox = UseNewSandbox();
-        var legacy = Path.Combine(sandbox, "ImageSizer");
-        Directory.CreateDirectory(legacy);
-        File.WriteAllText(Path.Combine(legacy, "settings.json"), """{"language":"ru"}""");
+        var legacyOld = Path.Combine(sandbox, "ImageSizer");
+        var legacyWallLift = Path.Combine(sandbox, "WallLift");
+        Directory.CreateDirectory(legacyOld);
+        Directory.CreateDirectory(legacyWallLift);
+        File.WriteAllText(Path.Combine(legacyOld, "settings.json"), """{"language":"ru"}""");
+        File.WriteAllText(Path.Combine(legacyWallLift, "settings.json"), """{"language":"ru"}""");
 
         var dir = SettingsStorage.SettingsDir;
 
-        Assert.Equal(Path.Combine(sandbox, "WallLift"), dir);
-        Assert.True(File.Exists(Path.Combine(dir, "settings.json")),
-            "the legacy settings.json must be moved by the first resolution");
-        Assert.False(Directory.Exists(legacy));
+        Assert.Equal(Path.Combine(sandbox, "Reframe"), dir);
+        Assert.False(File.Exists(Path.Combine(dir, "settings.json")),
+            "legacy data must not be migrated into the new profile");
+        Assert.True(File.Exists(Path.Combine(legacyWallLift, "settings.json")),
+            "the legacy folders are left untouched");
+        Assert.True(Directory.Exists(legacyOld));
     }
 }

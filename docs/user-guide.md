@@ -53,14 +53,14 @@
 
 ## Где лежат данные
 
-- Настройки: `%APPDATA%\WallLift\settings.json`
-- Логи: `%APPDATA%\WallLift\logs\`
+- Настройки: `%APPDATA%\Reframe\settings.json`
+- Логи: `%APPDATA%\Reframe\logs\`
 - Отчёт об ошибках обработки: `processing-errors-<дата>.txt` в папке результата (если были ошибки)
 - Отчёт только о предупреждениях: `processing-warnings-<дата>.txt` в папке результата —
   создаётся, когда ошибок не было, а предупреждения были (нейтральная подпись, без слова
   «ошибки»); если ошибки были, тот же файл называется `processing-errors-<дата>.txt` и
   содержит обе секции
-- AI-ассеты: `%APPDATA%\WallLift\ai\`
+- AI-ассеты: `%APPDATA%\Reframe\ai\`
 
 ## Один экземпляр
 

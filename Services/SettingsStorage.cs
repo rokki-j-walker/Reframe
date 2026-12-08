@@ -80,70 +80,20 @@ public static class SettingsStorage
     }
 
     /// <summary>
-    /// PERF-14: the actual disk work of <see cref="SettingsDir"/> — the
-    /// legacy <c>ImageSizer</c> migration (once per resolved APPDATA value)
-    /// and directory creation.
+    /// PERF-14: the actual disk work of <see cref="SettingsDir"/> — directory
+    /// creation. No legacy folders are migrated: on 2026-12-08 compatibility
+    /// with the old WallLift/ImageSizer profiles was dropped on purpose.
     /// </summary>
     /// <remarks>Caller must hold <see cref="Sync"/>.</remarks>
     private static string ResolveSettingsDir(string appdata)
     {
         var dir = string.IsNullOrEmpty(appdata)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".WallLift")
-            : Path.Combine(appdata, "WallLift");
-        var oldDir = string.IsNullOrEmpty(appdata)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ImageSizer")
-            : Path.Combine(appdata, "ImageSizer");
-
-        // PERF-14: migrate from the old application name exactly once per
-        // resolved APPDATA value (previously: on every access and outside
-        // Sync, racing concurrent reads).
-        if (CountedDirectoryExists(oldDir) && !CountedDirectoryExists(dir))
-        {
-            try
-            {
-                Interlocked.Increment(ref _settingsDirDiskOps);
-                Directory.Move(oldDir, dir);
-            }
-            catch
-            {
-                // Best effort: a failed legacy migration must not break
-                // resolution — and logging here would recurse into
-                // SettingsDir through LogService (no log on purpose).
-            }
-        }
-        else if (CountedDirectoryExists(oldDir) && CountedDirectoryExists(dir))
-        {
-            var oldFile = Path.Combine(oldDir, "settings.json");
-            var newFile = Path.Combine(dir, "settings.json");
-            if (CountedFileExists(oldFile) && !CountedFileExists(newFile))
-            {
-                try
-                {
-                    Interlocked.Increment(ref _settingsDirDiskOps);
-                    File.Copy(oldFile, newFile);
-                }
-                catch
-                {
-                    // Best effort, same rule as the move above.
-                }
-            }
-        }
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".Reframe")
+            : Path.Combine(appdata, "Reframe");
 
         Interlocked.Increment(ref _settingsDirDiskOps);
         Directory.CreateDirectory(dir);
         return dir;
-    }
-
-    private static bool CountedDirectoryExists(string path)
-    {
-        Interlocked.Increment(ref _settingsDirDiskOps);
-        return Directory.Exists(path);
-    }
-
-    private static bool CountedFileExists(string path)
-    {
-        Interlocked.Increment(ref _settingsDirDiskOps);
-        return File.Exists(path);
     }
 
     public static string SettingsFile => Path.Combine(SettingsDir, "settings.json");

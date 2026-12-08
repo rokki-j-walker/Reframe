@@ -44,6 +44,13 @@ if (-not $version) {
 }
 Write-Host "Installer version: $version"
 
+# The UI must never ship without its language packs (a live install on
+# 2026-12-08 had no lang\ folder and rendered raw keys). Fail early here.
+$langFiles = @(Get-ChildItem (Join-Path $root "bin\$Configuration\net8.0-windows\publish\win-x64\lang") -Filter *.json -ErrorAction SilentlyContinue)
+if ($langFiles.Count -lt 2) {
+    throw "lang packs missing in the publish dir (found $($langFiles.Count) json, need 2) - run dotnet publish and check WallLift.csproj CopyToOutputDirectory"
+}
+
 Push-Location (Join-Path $root "installer")
 try {
     & $iscc "/DMyAppVersion=$version" "WallLift.iss"

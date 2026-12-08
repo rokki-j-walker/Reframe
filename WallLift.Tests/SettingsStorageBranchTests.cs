@@ -28,7 +28,7 @@ public class SettingsStorageBranchTests : IDisposable
     public SettingsStorageBranchTests()
     {
         _sandbox = Path.Combine(Path.GetTempPath(), "walllift_branches_" + Guid.NewGuid().ToString("N"));
-        _dir = Path.Combine(_sandbox, "WallLift");
+        _dir = Path.Combine(_sandbox, "Reframe");
         Directory.CreateDirectory(_dir);
         Environment.SetEnvironmentVariable("APPDATA", _sandbox);
 

@@ -9,9 +9,14 @@
     <ApplicationIcon>Assets\reframe.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
 
-    <!-- NuGet/MSBuild require SemVer grammar in <Version>; InformationalVersion
-         is what the app displays and what UpdateChecker compares, and it
-         matches the GitHub tag (v0.1.6). Assembly/File stay numeric. -->
+    <!-- Version spelling: <Version> must be valid NuGet/MSBuild SemVer, so a
+         release may carry a trailing letter only in InformationalVersion
+         (tag 0.1.6a => <Version>0.1.6-a</Version>, InformationalVersion
+         0.1.6a). The app displays and UpdateChecker compares
+         InformationalVersion; build-installer.ps1 and CI read it first, so
+         the installer is named 0.1.6a and ParseVersion treats the letter
+         tail as a prerelease (0.1.6a < 0.1.6, 0.1.7a > 0.1.6).
+         Assembly/File stay numeric. -->
     <Version>0.1.6</Version>
     <AssemblyVersion>0.1.6.0</AssemblyVersion>
     <FileVersion>0.1.6.0</FileVersion>

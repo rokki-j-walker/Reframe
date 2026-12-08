@@ -44,7 +44,7 @@ public class SettingsReadFailureTests : IDisposable
     private void Arrange(string? backupJson)
     {
         _sandbox = Path.Combine(Path.GetTempPath(), "walllift_readfail_" + Guid.NewGuid().ToString("N"));
-        var dir = Path.Combine(_sandbox, "WallLift");
+        var dir = Path.Combine(_sandbox, "Reframe");
         Directory.CreateDirectory(dir);
         Environment.SetEnvironmentVariable("APPDATA", _sandbox);
 

@@ -178,7 +178,7 @@ public class CloseSaveRegressionTests
         Directory.CreateDirectory(dir);
         _sandbox = dir;
         Environment.SetEnvironmentVariable("APPDATA", dir);
-        var file = Path.Combine(dir, "WallLift", "settings.json");
+        var file = Path.Combine(dir, "Reframe", "settings.json");
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllText(file, content);
         return file;

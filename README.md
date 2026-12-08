@@ -66,4 +66,4 @@ dotnet publish WallLift.csproj -c Release -p:PublishProfile=win-arm64
 ## Важно
 
 - Репозиторий и релизы на GitHub не обновляются автоматически. Push/релиз — только по явной команде.
-- Настройки: `%APPDATA%\WallLift\settings.json`, логи: `%APPDATA%\WallLift\logs`.
+- Настройки: `%APPDATA%\Reframe\settings.json`, логи: `%APPDATA%\Reframe\logs`.

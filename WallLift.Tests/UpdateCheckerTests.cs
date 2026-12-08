@@ -41,6 +41,12 @@ public class UpdateCheckerTests
     [InlineData("0.1.6", "0.1.5a", true)]
     [InlineData("0.1.5a", "0.1.6", false)]
     [InlineData("0.1.6", "0.1.6", false)]
+    // The trailing letter is a supported version shape end-to-end (csproj
+    // + installer naming + this comparison): same core never upgrades,
+    // a bumped core with a letter does.
+    [InlineData("0.1.6a", "0.1.6", false)]
+    [InlineData("0.1.7a", "0.1.6", true)]
+    [InlineData("0.1.6", "0.1.6a", true)]
     public void IsNewer_ComparesVersions(string candidate, string current, bool expected)
     {
         Assert.Equal(expected, UpdateChecker.IsNewer(candidate, current));

@@ -42,7 +42,7 @@ public class SettingsConcurrentWriteTests : IDisposable
     public SettingsConcurrentWriteTests()
     {
         _sandbox = Path.Combine(Path.GetTempPath(), "walllift_concurrent_" + Guid.NewGuid().ToString("N"));
-        _dir = Path.Combine(_sandbox, "WallLift");
+        _dir = Path.Combine(_sandbox, "Reframe");
         Directory.CreateDirectory(_dir);
         Environment.SetEnvironmentVariable("APPDATA", _sandbox);
         _main = Path.Combine(_dir, "settings.json");

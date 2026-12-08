@@ -25,7 +25,7 @@ public class BackupRestoreDocTests : IDisposable
     public BackupRestoreDocTests()
     {
         _sandbox = Path.Combine(Path.GetTempPath(), "walllift_bakdoc_" + Guid.NewGuid().ToString("N"));
-        _dir = Path.Combine(_sandbox, "WallLift");
+        _dir = Path.Combine(_sandbox, "Reframe");
         Directory.CreateDirectory(_dir);
         Environment.SetEnvironmentVariable("APPDATA", _sandbox);
 

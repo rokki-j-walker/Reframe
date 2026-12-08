@@ -78,7 +78,7 @@ public class ProfileIsolationTests
     [Fact]
     public void SettingsLiveInTheSandboxNotInTheRealProfile()
     {
-        var realSettingsDir = Path.Combine(TestProfileSandbox.RealAppData, "WallLift");
+        var realSettingsDir = Path.Combine(TestProfileSandbox.RealAppData, "Reframe");
         var realSettingsFile = Path.Combine(realSettingsDir, "settings.json");
 
         var actual = SettingsStorage.SettingsDir;
@@ -97,7 +97,7 @@ public class ProfileIsolationTests
     [Fact]
     public void LogsLiveInTheSandboxNotInTheRealProfile()
     {
-        var realLogDir = Path.Combine(TestProfileSandbox.RealAppData, "WallLift", "logs");
+        var realLogDir = Path.Combine(TestProfileSandbox.RealAppData, "Reframe", "logs");
 
         Assert.False(
             string.Equals(realLogDir, LogService.LogDir, StringComparison.OrdinalIgnoreCase),

@@ -39,7 +39,7 @@ public sealed class LogServiceTests : IDisposable
         _sandbox = Path.Combine(Path.GetTempPath(), "walllift_logtest_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_sandbox);
         Environment.SetEnvironmentVariable("APPDATA", _sandbox);
-        _logDir = Path.Combine(_sandbox, "WallLift", "logs");
+        _logDir = Path.Combine(_sandbox, "Reframe", "logs");
         Directory.CreateDirectory(_logDir);
     }
 
@@ -97,7 +97,7 @@ public sealed class LogServiceTests : IDisposable
 
         LogService.Error(
             $"cannot read {Path.Combine(profile, "Pictures", "wall.png")}",
-            new IOException($"denied: {Path.Combine(profile, "AppData", "Roaming", "WallLift", "settings.json")}"));
+            new IOException($"denied: {Path.Combine(profile, "AppData", "Roaming", "Reframe", "settings.json")}"));
 
         var content = File.ReadAllText(DailyLogPath);
         Assert.Contains("IOException", content);
@@ -118,7 +118,7 @@ public sealed class LogServiceTests : IDisposable
         // between the size check and the move.
         LogService.RecordRotationFailure(daily,
             new DirectoryNotFoundException(
-                $"Could not find a part of the path '{Path.Combine(Profile, "AppData", "Roaming", "WallLift", "logs")}'."));
+                $"Could not find a part of the path '{Path.Combine(Profile, "AppData", "Roaming", "Reframe", "logs")}'."));
 
         var content = File.ReadAllText(daily);
         Assert.Contains("[rotate-failed]", content);

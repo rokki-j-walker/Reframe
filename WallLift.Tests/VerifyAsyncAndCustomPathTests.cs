@@ -220,7 +220,7 @@ public class CustomBuildVerifyTests : IDisposable
 
     private static string CreateInstall(string root, bool writeExe = true)
     {
-        var dir = Path.Combine(root, "WallLift", "ai", "tools", "realesrgan-ncnn-vulkan");
+        var dir = Path.Combine(root, "Reframe", "ai", "tools", "realesrgan-ncnn-vulkan");
         Directory.CreateDirectory(dir);
         if (writeExe)
             File.WriteAllText(Path.Combine(dir, "realesrgan-ncnn-vulkan.exe"), "not the pinned binary");

@@ -37,7 +37,7 @@ public static class LogService
         get
         {
             try { return Path.Combine(SettingsStorage.SettingsDir, "logs"); }
-            catch { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WallLift", "logs"); }
+            catch { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Reframe", "logs"); }
         }
     }
 
