@@ -754,11 +754,10 @@ public static class UpdateChecker
         var preRelease = dash >= 0 ? value[(dash + 1)..] : "";
         var core = dash >= 0 ? value[..dash] : value;
 
-        // "0.1.5a" (the version this project publishes on GitHub): a numeric
-        // segment with a letter tail is a prerelease marker, not part of the
-        // number. Without this, int.TryParse("5a") fails and 0.1.5a reads as
-        // 0.1.0 - which would make the app offer the old 0.1.x/0.1.5 release
-        // as an "upgrade" over itself.
+        // An alpha/beta tail on the last numeric segment is a prerelease
+        // marker, not part of the number (the project was briefly tagged
+        // 0.1.5a). Without this, int.TryParse("5a") fails and 0.1.5a reads
+        // as 0.1.0 - the app would offer an older release as an upgrade.
         if (dash < 0)
         {
             var head = 0;

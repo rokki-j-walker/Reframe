@@ -30,9 +30,9 @@ if ($LASTEXITCODE -ne 0) {
 # run compiled the literal fallback in WallLift.iss and a stale artifact was
 # indistinguishable from a fresh one. Pass the version explicitly here too.
 [xml]$csproj = Get-Content (Join-Path $root "WallLift.csproj")
-# DOC-16/0.1.5a: InformationalVersion is the label the app shows and the one
-# the release tag carries (0.1.5a); <Version> only holds the NuGet spelling
-# (0.1.5-a), so prefer it and fall back to <Version>.
+# DOC-16/BLD-17: InformationalVersion is the label the app shows and the
+# one the release tag carries (0.1.6); prefer it over <Version> (they match
+# today, but InformationalVersion may carry a suffix) and fall back to it.
 $version = @($csproj.Project.PropertyGroup.InformationalVersion) |
     Where-Object { $_ } | Select-Object -First 1
 if (-not $version) {

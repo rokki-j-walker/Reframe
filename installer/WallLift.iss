@@ -3,7 +3,7 @@
 ; scripts\build-installer.ps1 pass it with /DMyAppVersion=<version>; the
 ; literal below is only a last-resort fallback for a manual ISCC run.
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.5a"
+  #define MyAppVersion "0.1.6"
 #endif
 #define MyAppPublisher "WallLift"
 #define MyAppExeName "WallLift.exe"
