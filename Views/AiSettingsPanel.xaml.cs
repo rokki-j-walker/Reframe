@@ -179,13 +179,11 @@ public partial class AiSettingsPanel : UserControl
         var scale = int.TryParse(ScaleCombo.SelectedItem?.ToString(), out var s) ? s : 4;
         var modelsOk = exeOk && AiAssetsService.HasModelsFor(exe, model, scale);
         var clipOk = AiAssetsService.IsClipModelAvailable();
-        var styleOk = AiAssetsService.IsStyleAnalyzerAvailable();
 
         AssetStatusText.Text = string.Join(Environment.NewLine, new[]
         {
             LocalizationService.T(exeOk && modelsOk ? "ai.status.realesrgan_ok" : "ai.status.realesrgan_missing"),
             LocalizationService.T(clipOk ? "ai.status.clip_ok" : "ai.status.clip_missing"),
-            LocalizationService.T(styleOk ? "ai.status.style_ok" : "ai.status.style_missing"),
         });
     }
 
@@ -305,12 +303,11 @@ public partial class AiSettingsPanel : UserControl
             var (needReal, needStyle) = await Task.Run(() =>
             {
                 var real = !AiAssetsService.IsRealEsrganAvailable(deep: true);
-                // SEC-06/SEC-07: Download re-hashes CLIP and the style
-                // analyzer so a corrupt-but-full file is repaired rather
-                // than skipped.
+                // SEC-06: a download re-hashes CLIP so a corrupt-but-full
+                // file is repaired rather than skipped (the style analyzer
+                // is built into the app now - nothing external to fetch).
                 var style = includeStyle &&
-                            (!AiAssetsService.IsStyleAnalyzerAvailable(deep: true) ||
-                             !AiAssetsService.IsClipModelAvailable(deep: true));
+                            !AiAssetsService.IsClipModelAvailable(deep: true);
                 return (real, style);
             });
             if (_closed) return;

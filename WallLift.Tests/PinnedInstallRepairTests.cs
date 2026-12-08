@@ -100,20 +100,6 @@ public class PinnedInstallRepairTests : IDisposable
     }
 
     [Fact]
-    public void StyleAnalyzerIsDroppedInsideStyleScope()
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(AiAssetsService.StyleAnalyzerExe)!);
-        File.WriteAllText(AiAssetsService.StyleAnalyzerExe, "corrupt style analyzer");
-
-        var removed = AiAssetsService.PreparePinnedInstall(includeStyleAnalysis: true, out var realRemoved);
-
-        Assert.Equal(1, removed);
-        Assert.True(realRemoved == 0,
-            $"a style-only repair must not count as real-scope damage, got {realRemoved}");
-        Assert.False(File.Exists(AiAssetsService.StyleAnalyzerExe));
-    }
-
-    [Fact]
     public void StyleOnlyRepairDoesNotCountAsRealRemoved()
     {
         // SEC-08: realRemoved drives the runtime re-download in

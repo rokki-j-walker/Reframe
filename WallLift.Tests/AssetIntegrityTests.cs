@@ -62,10 +62,10 @@ public class AssetIntegrityTests
     public void TamperedFileIsRejected()
     {
         // Same length as the pinned file would be, but different content.
-        var path = WriteTemp("config.json", "{\"tampered\":true}");
+        var path = WriteTemp("model_quantized.onnx", "{\"tampered\":true}");
         try
         {
-            Assert.False(AssetIntegrity.Verify(path, "config.json", out var actual, out var expected));
+            Assert.False(AssetIntegrity.Verify(path, "model_quantized.onnx", out var actual, out var expected));
             Assert.NotNull(expected);
             Assert.NotEqual(expected, actual);
         }
@@ -124,10 +124,8 @@ public class AssetIntegrityTests
     {
         return new[]
         {
-            ("config.json", 4186L), ("preprocessor_config.json", 316L),
-            ("tokenizer_config.json", 592L), ("special_tokens_map.json", 389L),
-            ("merges.txt", 524657L), ("vocab.json", 862328L),
-            ("tokenizer.json", 2224041L), ("pytorch_model.bin", 605247071L),
+            ("model_quantized.onnx", 153_695_702L),
+
         };
     }
 

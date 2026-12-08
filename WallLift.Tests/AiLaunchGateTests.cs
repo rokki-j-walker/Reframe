@@ -96,62 +96,6 @@ public class AiLaunchGateTests : IDisposable
         Assert.Equal(1, processor.Stats.ProcessedCount);
     }
 
-    // ---------------------------------------------------------- style helper
-
-    [Fact]
-    public async Task TamperedStyleHelper_IsVerifiedBeforeTheBatchLaunchesIt()
-    {
-        InstallClipFiles();
-        var exe = InstallStyleAnalyzerStub();
-        var marker = Path.Combine(Path.GetDirectoryName(exe)!, "launched.marker");
-        TryDelete(marker);
-
-        // The upscaler path is never reached — the style gate fires first.
-        var missingAi = Path.Combine(_sandbox, "never-used.exe");
-        var (processor, fallbacks) = await RunAsync(missingAi, autoStyle: true, imageCount: 1);
-
-        // AC: the pinned helper was deep-verified before the batch started.
-        Assert.Equal(new[] { AiAssetsService.StyleAnalyzerExe }, _verified);
-        Assert.False(File.Exists(marker), "the tampered style helper was launched");
-
-        var expected = LocalizationService.T("assets.error.hash_mismatch",
-            ("name", "walllift-style-analyzer.exe"),
-            ("expected", AssetIntegrity.Pinned["walllift-style-analyzer.exe"]));
-        var fallback = Assert.Single(fallbacks);
-        Assert.Equal(expected, fallback.Reason);
-        Assert.NotEqual(LocalizationService.T("common.error_unexpected"), expected);
-
-        Assert.Equal(1, processor.Stats.ProcessedCount);
-        Assert.Equal(0, processor.Stats.ErrorCount);
-    }
-
-    [Fact]
-    public async Task DirectHelperLaunch_AlsoVerifiesThePinnedBinaryOnce()
-    {
-        // StyleAnalyzer has no ImageProcessor in front of it here: its own
-        // pre-launch check must still hash the pinned binary (once per
-        // session) — in log-only mode, so an installed helper keeps working.
-        InstallClipFiles();
-        var exe = InstallStyleAnalyzerStub();
-        var marker = Path.Combine(Path.GetDirectoryName(exe)!, "launched.marker");
-        TryDelete(marker);
-
-        var analyzer = new StyleAnalyzer();
-        var warnings = new List<string>();
-        analyzer.WarningSink = (_, summary, _) => warnings.Add(summary);
-
-        var first = await analyzer.ChooseModelAsync(
-            Path.Combine(_sandbox, "direct_0.png"), "realesrgan-x4plus", default);
-        var second = await analyzer.ChooseModelAsync(
-            Path.Combine(_sandbox, "direct_1.png"), "realesrgan-x4plus", default);
-
-        Assert.Equal(new[] { AiAssetsService.StyleAnalyzerExe }, _verified);
-        Assert.True(File.Exists(marker), "the helper must still run (log-only path)");
-        Assert.Empty(warnings);
-        Assert.Equal("realesrgan-x4plus-anime", first);
-        Assert.Equal("realesrgan-x4plus-anime", second);
-    }
-
     // -------------------------------------------------------------- helpers
 
     private async Task<(ImageProcessor Processor, List<(string Reason, string Detail)> Fallbacks)>

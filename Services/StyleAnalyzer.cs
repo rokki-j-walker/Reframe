@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -75,7 +73,7 @@ public sealed class StyleAnalyzer
             throw new LocalizedMessageException(LocalizationService.T("processor.style_unavailable"));
         }
 
-        if (!AiAssetsService.IsClipModelAvailable() || !AiAssetsService.IsStyleAnalyzerAvailable())
+        if (!ClipStyleAnalyzer.ModelExists || !AiAssetsService.IsClipModelAvailable())
         {
             // IMG-01: missing CLIP/style assets fail for *every* file of the
             // batch — disable the helper up-front and report one concrete
@@ -84,129 +82,25 @@ public sealed class StyleAnalyzer
             throw new LocalizedMessageException(LocalizationService.T("processor.style_unavailable"));
         }
 
-        // SEC-16: verify the pinned helper once per session immediately
-        // before the first Process.Start. The pipeline gate in
-        // ImageProcessor blocks a swapped binary for a whole batch; this
-        // second line covers direct helper launches, still hashes before
-        // every first launch of the session, and only logs a mismatch
-        // here so an installed helper keeps its established fallback
-        // behaviour.
-        AiLaunchGuard.VerifyAndLog(AiAssetsService.StyleAnalyzerExe);
-
-        var outputPath = Path.Combine(Path.GetTempPath(), "walllift_style_" + Guid.NewGuid().ToString("N") + ".json");
+        // In-process classification (2026-12-09): the helper exe (Python +
+        // torch, 200 MB) is replaced by ClipStyleAnalyzer - the same model
+        // through ONNX Runtime, no process, no timeout plumbing.
         try
         {
-            var psi = new ProcessStartInfo(AiAssetsService.StyleAnalyzerExe)
-            {
-                WorkingDirectory = AiAssetsService.StyleAnalyzerDir,
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            psi.ArgumentList.Add("--image");
-            psi.ArgumentList.Add(imagePath);
-            psi.ArgumentList.Add("--model-dir");
-            psi.ArgumentList.Add(AiAssetsService.ClipModelDir);
-            psi.ArgumentList.Add("--fallback-model");
-            psi.ArgumentList.Add(fallbackModel);
-            psi.ArgumentList.Add("--output");
-            psi.ArgumentList.Add(outputPath);
-            psi.ArgumentList.Add("--headless");
-
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeoutCts.CancelAfter(TimeSpan.FromMinutes(StyleTimeoutMinutes));
-
-            Process? process;
-            try
-            {
-                process = Process.Start(psi);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // IMG-01: a launch failure (missing/corrupt helper binary) is
-                // a helper-level problem — it fails for every remaining file,
-                // so it disables the helper and reports one localized reason.
-                Interlocked.Exchange(ref _helperFailed, 1);
-                throw new LocalizedMessageException(
-                    LocalizationService.T("processor.style_unavailable"), ex);
-            }
-
-            if (process is null)
-            {
-                // AI-06: a launch failure is a helper-level problem — it will
-                // fail for every remaining file, so it disables the helper.
-                Interlocked.Exchange(ref _helperFailed, 1);
-                throw new LocalizedMessageException(
-                    LocalizationService.T("processor.style_unavailable"),
-                    new InvalidOperationException("Failed to start the style analyzer helper."));
-            }
-
-            using (process)
-            {
-                var stdoutTask = process.StandardOutput.ReadToEndAsync(token);
-                var stderrTask = process.StandardError.ReadToEndAsync(token);
-
-                try
-                {
-                    await process.WaitForExitAsync(timeoutCts.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    try { process.Kill(entireProcessTree: true); } catch { }
-
-                    // REL-24: observe the reader tasks of the killed process.
-                    // IMG-07: time-boxed — a descendant that survived the kill
-                    // with the inherited pipe must not hang this helper.
-                    await ImageProcessor.DrainAfterKillAsync(
-                        stdoutTask, stderrTask, DrainTimeout, token);
-
-                    // AI-04: a real cancel stays a cancel; the 3-minute timeout
-                    // means the helper hung. Treat it as a helper failure (so
-                    // the next files do not each wait 3 minutes) and let the
-                    // caller fall back to the filename heuristic for this file.
-                    if (token.IsCancellationRequested)
-                        throw new OperationCanceledException(token);
-
-                    Interlocked.Exchange(ref _helperFailed, 1);
-                    throw new LocalizedMessageException(LocalizationService.T(
-                        "processor.style_timeout", ("minutes", StyleTimeoutMinutes)));
-                }
-
-                // IMG-07: bounded — a descendant that inherited the helper's
-                // pipe may keep it open long after the helper itself exited.
-                var (stdout, stderr) = await ImageProcessor.ReadPipesAsync(
-                    stdoutTask, stderrTask, DrainTimeout, token);
-                if (process.ExitCode != 0)
-                {
-                    // AI-06: a non-zero exit is usually one bad image — fall
-                    // back for *this* file only, never for the whole batch.
-                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
-                }
-            }
-
-            if (!File.Exists(outputPath))
-            {
-                // AI-06: same as above — one missing output must not disable
-                // the analysis for every following file.
-                throw new FileNotFoundException("Style analyzer helper did not create its output file.", outputPath);
-            }
-
-            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(outputPath, token));
-            if (document.RootElement.TryGetProperty("model", out var modelElement))
-            {
-                var model = modelElement.GetString();
-                if (!string.IsNullOrWhiteSpace(model)) return model;
-            }
-
-            return fallbackModel;
+            var result = await Task.Run(() => ClipStyleAnalyzer.Classify(imagePath), token);
+            LogService.Info($"Style analysis: {result.Style} (p={result.BestProbability:F3})");
+            return result.Style is "anime" or "illustration"
+                ? "realesrgan-x4plus-anime"
+                : fallbackModel;
         }
-        finally
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            try { if (File.Exists(outputPath)) File.Delete(outputPath); } catch { }
+            // Same contract as the legacy helper's ok=false result: log and
+            // use the filename heuristic for THIS file, no batch disable.
+            LogService.Warning("Style classification failed; filename fallback: " + ex.Message);
+            return ChooseModelByFilename(imagePath, fallbackModel);
         }
     }
-
     private static string ChooseModelByFilename(string imagePath, string fallbackModel)
     {
         var name = Path.GetFileName(imagePath).ToLowerInvariant();

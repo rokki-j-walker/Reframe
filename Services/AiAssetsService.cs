@@ -41,7 +41,7 @@ public static class AiAssetsService
         // name keeps its own version (0.1.4) - it is pinned by hash.
         "https://github.com/rokki-j-walker/Reframe/releases/download/v0.1.6/" + StyleAnalyzerAsset;
 
-    public const string ClipRepo = "openai/clip-vit-base-patch32";
+    public const string ClipRepo = "Xenova/clip-vit-base-patch32";
     public const string ClipFolderName = "clip-vit-base-patch32";
 
     private static readonly HttpClient Http = CreateHttpClient();
@@ -56,16 +56,13 @@ public static class AiAssetsService
     public static string StyleAnalyzerExe => Path.Combine(StyleAnalyzerDir, "walllift-style-analyzer.exe");
     public static string StyleAnalyzerVersionFile => Path.Combine(StyleAnalyzerDir, "VERSION");
 
+    // The in-process classifier needs only the quantized ONNX model (153 MB
+    // instead of ~606 MB of pytorch weights + tokenizer files - tokens are
+    // baked into ClipStyleAnalyzer). Remote path inside the repo: onnx/.
+    private const string ClipRemoteDir = "onnx";
     private static readonly (string Name, long ExpectedSize)[] ClipFiles =
     {
-        ("config.json", 4_190),
-        ("preprocessor_config.json", 316),
-        ("tokenizer_config.json", 592),
-        ("special_tokens_map.json", 389),
-        ("merges.txt", 525_000),
-        ("vocab.json", 862_000),
-        ("tokenizer.json", 2_220_000),
-        ("pytorch_model.bin", 605_000_000),
+        ("model_quantized.onnx", 153_695_702),
     };
 
     private static readonly string[] RequiredModelFiles =
@@ -357,7 +354,7 @@ public static class AiAssetsService
             {
                 // Quick pass: no hashing happened, so do not claim a match.
                 messages.Add(Ok("assets.check.source_pinned",
-                    ("name", name), ("source", ClipRepo + "/" + name),
+                    ("name", name), ("source", ClipRepo + "/" + ClipRemoteDir + "/" + name),
                     ("hash", AssetIntegrity.ExpectedFor(name) ?? "?")));
                 continue;
             }
@@ -456,13 +453,10 @@ public static class AiAssetsService
         token.ThrowIfCancellationRequested();
         var clip = VerifyClipCore(deep, counter);
         token.ThrowIfCancellationRequested();
-        var style = VerifyStyleAnalyzerCore(deep, counter);
-
         var messages = new List<AssetMessage>();
         messages.AddRange(real.Messages);
         messages.AddRange(clip.Messages);
-        messages.AddRange(style.Messages);
-        return (real.Ok && clip.Ok && style.Ok, messages);
+        return (real.Ok && clip.Ok, messages);
     }
 
     private static string FormatReport(IEnumerable<AssetMessage> messages)
@@ -524,12 +518,9 @@ public static class AiAssetsService
         runtimeArchiveRemoved += DropIfCorrupt(Path.Combine(RealEsrganDir, ModelsAsset));
 
         var removed = realRemoved + runtimeArchiveRemoved;
-        if (includeStyleAnalysis)
-        {
-            removed += DropIfCorrupt(StyleAnalyzerExe);
-            styleArchiveRemoved = DropIfCorrupt(Path.Combine(StyleAnalyzerDir, StyleAnalyzerAsset));
-            removed += styleArchiveRemoved;
-        }
+        // The style analyzer is built into the app now (ClipStyleAnalyzer):
+        // there is no external helper to repair - keep the out-var contract.
+        styleArchiveRemoved = 0;
         return removed;
     }
 
@@ -586,10 +577,9 @@ public static class AiAssetsService
 
         if (includeStyleAnalysis)
         {
-            if (!IsStyleAnalyzerAvailable() || styleArchiveRemoved > 0)
-                await DownloadStyleAnalyzerAsync(progress, token);
             // SEC-06: a size check cannot see a corrupt-but-full-length file;
             // a download must re-hash so a damaged CLIP actually gets repaired.
+            // (The style analyzer itself is built in - nothing to fetch.)
             if (!IsClipModelAvailable(deep: true))
                 repaired += await DownloadClipAsync(progress, token);
         }
@@ -722,7 +712,7 @@ public static class AiAssetsService
             var fileExpected = expectedSize;
             var before = completedBefore;
             await DownloadFileAsync(
-                $"https://huggingface.co/{ClipRepo}/resolve/main/{name}",
+                $"https://huggingface.co/{ClipRepo}/resolve/main/{ClipRemoteDir}/{name}",
                 target,
                 fileExpected,
                 "clip",

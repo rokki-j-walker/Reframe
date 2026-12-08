@@ -786,16 +786,6 @@ public sealed class ImageProcessor : IDisposable
                     var model = Settings.AiModel;
                     if (Settings.AutoStyleAnalysis)
                     {
-                        // SEC-16: deep-verify the pinned style helper once per
-                        // session before the batch first launches it — a
-                        // swapped binary in the tools folder must not run
-                        // (AI-03: only the default install is pinned, so a
-                        // custom build skips the gate). An *absent* helper
-                        // stays a StyleAnalyzer "unavailable" case below and
-                        // must not fail the file.
-                        if (File.Exists(AiAssetsService.StyleAnalyzerExe))
-                            AiLaunchGuard.EnsureVerified(AiAssetsService.StyleAnalyzerExe);
-
                         if (uiEnabled) CurrentProgressChanged?.Invoke(46, LocalizationService.T("processor.analyzing_style"));
                         model = await _styleAnalyzer.ChooseModelAsync(file, Settings.AiModel, Token);
                         if (uiEnabled) CurrentProgressChanged?.Invoke(47, LocalizationService.T("processor.auto_model", ("model", model)));

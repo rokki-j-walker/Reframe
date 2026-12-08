@@ -41,14 +41,14 @@ public class ClipRepairTests : IDisposable
         }
     }
 
-    private const string FileName = "config.json"; // 4 186 bytes, pinned
+    private const string FileName = "model_quantized.onnx"; // 153 695 702 bytes, pinned
 
     [Fact]
     public void SizeOnlyCheckCannotSeeCorruption_ButDeepCan()
     {
         try
         {
-            // All eight CLIP files present with the right sizes; config.json
+            // The CLIP model present with the right size; the file
             // carries the correct length but the wrong content — exactly the
             // SEC-06 blind spot.
             CreateAllClipFiles(brokenConfig: true);
@@ -70,7 +70,7 @@ public class ClipRepairTests : IDisposable
         foreach (var (name, size) in ClipFileSizes())
         {
             var path = Path.Combine(ClipDir, name);
-            if (brokenConfig && name == "config.json")
+            if (brokenConfig && name == FileName)
             {
                 File.WriteAllText(path, new string('x', (int)size));
                 continue;
@@ -82,10 +82,8 @@ public class ClipRepairTests : IDisposable
 
     private static (string Name, long Size)[] ClipFileSizes() => new[]
     {
-        ("config.json", 4186L), ("preprocessor_config.json", 316L),
-        ("tokenizer_config.json", 592L), ("special_tokens_map.json", 389L),
-        ("merges.txt", 524657L), ("vocab.json", 862328L),
-        ("tokenizer.json", 2224041L), ("pytorch_model.bin", 605247071L),
+        (FileName, 153_695_702L),
+
     };
 
     private static void CleanupClipFiles()

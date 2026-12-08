@@ -81,9 +81,21 @@ public class StyleAnalyzerUnavailableTests : IDisposable
 
         for (var i = 0; i < 3; i++)
         {
+            // Real inference now: give it a real (tiny) image. The sandboxed
+            // model file is sparse/garbage, so the predicted style is not
+            // meaningful - the contract is "no warnings, a known model".
+            var image = Path.Combine(_sandbox, $"installed_{i}.png");
+            using (var bitmap = new SkiaSharp.SKBitmap(48, 48))
+            {
+                bitmap.Erase(SkiaSharp.SKColors.CornflowerBlue);
+                using var stream = File.Open(image, FileMode.Create);
+                bitmap.Encode(stream, SkiaSharp.SKEncodedImageFormat.Png, 100);
+            }
+
             var model = await analyzer.ChooseModelAsync(
-                Path.Combine(_sandbox, $"installed_{i}.png"), "realesrgan-x4plus", CancellationToken.None);
-            Assert.Equal("realesrgan-x4plus-anime", model);
+                image, "realesrgan-x4plus", CancellationToken.None);
+            Assert.Contains(model,
+                new[] { "realesrgan-x4plus", "realesrgan-x4plus-anime" });
         }
 
         Assert.Empty(warnings);
@@ -94,10 +106,7 @@ public class StyleAnalyzerUnavailableTests : IDisposable
     {
         (string Name, long Size)[] files =
         {
-            ("config.json", 4_190), ("preprocessor_config.json", 316),
-            ("tokenizer_config.json", 592), ("special_tokens_map.json", 389),
-            ("merges.txt", 525_000), ("vocab.json", 862_000),
-            ("tokenizer.json", 2_220_000), ("pytorch_model.bin", 605_000_000),
+            ("model_quantized.onnx", 153_695_702),
         };
 
         var dir = AiAssetsService.ClipModelDir;

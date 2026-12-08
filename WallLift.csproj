@@ -48,6 +48,7 @@
 
   <ItemGroup>
     <PackageReference Include="MaterialDesignThemes" Version="5.4.0" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
     <PackageReference Include="SkiaSharp" Version="4.154.0" />
     <PackageReference Include="System.Management" Version="8.0.0" />
     <!-- SEC-18: MutexSecurity/PipeSecurity (explicit DACLs for the
