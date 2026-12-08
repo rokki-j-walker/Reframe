@@ -45,9 +45,16 @@ dotnet publish WallLift.csproj -c Release -p:PublishProfile=win-arm64
 .\scripts\build-installer.ps1
 ```
 
-Оба профайла self-contained. Установщик собирается только под x64:
-`installer\Output\Reframe-<version>-setup-windows-x64.exe`; версия берётся из
-`WallLift.csproj` (скрипт передаёт её в Inno Setup как `/DMyAppVersion`).
+Профайлы publish: `win-x64` и `win-arm64` — self-contained (.NET внутри),
+`win-x64-no-dotnet` — framework-dependent (без .NET). Собираются **два**
+x64-установщика (версия берётся из `WallLift.csproj` и передаётся в Inno
+Setup как `/DMyAppVersion`):
+
+- `installer\Output\Reframe-<version>-setup-windows-x64.exe` —
+  self-contained, **именно его скачивает автообновлятор** (единственный
+  ассет с суффиксом `setup-windows-x64.exe`);
+- `installer\Output\Reframe-<version>-without-dotnet-setup-x64.exe` —
+  лёгкий (~9 МБ) для машин, где .NET 8 Desktop Runtime уже установлен.
 
 ## Структура
 

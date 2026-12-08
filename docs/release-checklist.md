@@ -45,7 +45,7 @@
     `O=Reframe`, подписать установщик и вписать отпечаток:
 
     ```powershell
-    (Get-AuthenticodeSignature .\installer\Output\*-setup-windows-x64.exe).SignerCertificate.Thumbprint
+    (Get-AuthenticodeSignature (Get-ChildItem .\installer\Output\Reframe-*.exe | Select-Object -First 1).FullName).SignerCertificate.Thumbprint
     ```
 
 12. Убедиться, что в GitHub release рядом с installer лежит `SHA256SUMS.txt`
