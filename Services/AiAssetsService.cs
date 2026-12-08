@@ -35,7 +35,7 @@ public static class AiAssetsService
     public const string ModelsUrl =
         "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/" + ModelsAsset;
     public const string StyleAnalyzerUrl =
-        "https://github.com/rokki-j-walker/WallLift/releases/download/v0.1.4/" + StyleAnalyzerAsset;
+        "https://github.com/rokki-j-walker/Reframe/releases/download/v0.1.4/" + StyleAnalyzerAsset;
 
     public const string ClipRepo = "openai/clip-vit-base-patch32";
     public const string ClipFolderName = "clip-vit-base-patch32";
@@ -463,6 +463,17 @@ public static class AiAssetsService
 
     private static string FormatReport(IEnumerable<AssetMessage> messages)
         => string.Join(Environment.NewLine, messages.Select(m => m.ToString()));
+
+    /// <summary>
+    /// The dialog view of a verify report: every problem and every labelled
+    /// status stays, the per-file "SHA256 matches" pairs are dropped - a live
+    /// run showed 14 of them per component and the box read like a raw dump
+    /// ("as if it were unfinished"). File-level detail still goes to the log
+    /// via <c>Asset integrity OK</c> lines.
+    /// </summary>
+    public static string FormatReportForDialog(IEnumerable<AssetMessage> messages)
+        => string.Join(Environment.NewLine,
+            messages.Where(m => m.Key != "assets.check.hash_ok").Select(m => m.ToString()));
 
     /// <summary>
     /// Deep-checks the installed (pinned) binaries and drops the corrupt

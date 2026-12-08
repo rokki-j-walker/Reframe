@@ -32,7 +32,7 @@ public static class AssetIntegrity
             [AiAssetsService.ModelsAsset] =
                 "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d",
 
-            // github.com/rokki-j-walker/WallLift/releases/tag/v0.1.4 (asset digest)
+            // github.com/rokki-j-walker/Reframe/releases/tag/v0.1.4 (asset digest)
             [AiAssetsService.StyleAnalyzerAsset] =
                 "3f6a4095d633ce9a2532a46c067d5a1d98759577a70739df5430e4732b872c5e",
 

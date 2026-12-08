@@ -241,7 +241,7 @@
     "progress.compact": "Compact mode",
     "progress.expand": "Expand",
     "assets.verify.ok": "Verification completed successfully.",
-    "assets.verify.problems": "Verification found problems.",
+    "assets.verify.problems": "Verification found problems. Optional components (CLIP, style analyzer) are fetched with \"Download missing files\"; corrupt files are repaired during that download.",
     "processor.error.too_large": "Image is too large: {width}x{height}. The limit is 200 megapixels.",
     "processor.error.output_conflict": "The output file was created by another program while processing: {path}",
     "processor.error.invalid_output": "Invalid output folder name.",

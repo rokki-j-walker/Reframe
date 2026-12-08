@@ -246,7 +246,7 @@ public partial class AiSettingsPanel : UserControl
             if (_closed) return;
 
             SetDownloadStatus("ai.verify_done");
-            var details = string.Join(Environment.NewLine, report.Messages);
+            var details = AiAssetsService.FormatReportForDialog(report.Messages);
             var message = LocalizationService.T(report.Ok ? "assets.verify.ok" : "assets.verify.problems");
             var title = LocalizationService.T("assets.verify.title");
             AppDialog.Show(OwnerWindow, message, title, MessageBoxButton.OK,

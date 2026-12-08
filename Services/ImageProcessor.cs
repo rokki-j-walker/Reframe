@@ -1511,6 +1511,12 @@ public sealed class ImageProcessor : IDisposable
                 Token.ThrowIfCancellationRequested();
                 TryDelete(outputFromAi);
 
+                // Log EVERY attempt, not only fallbacks: the 2026-12-09
+                // machine freeze left no trace of the gpu/tile the process
+                // was started with (the log just stopped mid-verification).
+                LogService.Info($"AI upscale start: gpu={attempt.Gpu}, tile={attempt.Tile}, " +
+                    $"threads={attempt.Threads}, model={model}");
+
                 var result = await TryRunAiProcessAsync(executable, inputForAi, outputFromAi,
                     model, attempt.Gpu, attempt.Tile, attempt.Threads);
                 stdout = result.Stdout;
