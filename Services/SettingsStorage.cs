@@ -20,13 +20,6 @@ public static class SettingsStorage
     private static readonly object Sync = new();
 
     /// <summary>
-    /// Python-era keys that are no longer read by the app. They are archived
-    /// once (schema 2 → 3) and then dropped, never rewritten (REG-03).
-    /// </summary>
-    private static readonly string[] LegacyKeys =
-        { "theme_mode", "theme_id", "color_theme", "size_preset" };
-
-    /// <summary>
     /// PERF-14: the resolved settings directory for one <c>APPDATA</c> value.
     /// The getter used to run 2× <c>Directory.Exists</c> plus a possible
     /// legacy <c>Directory.Move</c>/<c>File.Copy</c> and a
@@ -98,60 +91,6 @@ public static class SettingsStorage
 
     public static string SettingsFile => Path.Combine(SettingsDir, "settings.json");
     public static string BackupFile => SettingsFile + ".bak";
-    public static string LegacyArchiveFile => SettingsFile + ".legacy.json";
-
-    /// <summary>
-    /// Schema 2 → 3: archive the Python-era keys into
-    /// <c>settings.json.legacy.json</c> and drop them from the live file.
-    /// Returns the keys that were archived (empty when nothing to do).
-    /// </summary>
-    /// <remarks>Caller must hold <see cref="Sync"/>.</remarks>
-    internal static List<string> MigrateLegacyKeys(JsonObject root, string? archiveFile = null)
-    {
-        archiveFile ??= LegacyArchiveFile;
-        var version = GetInt(root, "schema_version", 1);
-        var present = LegacyKeys.Where(root.ContainsKey).ToList();
-        if (version >= CurrentSchemaVersion && present.Count == 0)
-            return new List<string>();
-
-        if (present.Count > 0)
-        {
-            try
-            {
-                var archive = new JsonObject
-                {
-                    ["archived_at"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture),
-                    ["from_schema"] = version,
-                };
-                foreach (var key in present)
-                {
-                    archive[key] = root[key]?.DeepClone();
-                    root.Remove(key);
-                }
-
-                var existing = new JsonObject();
-                if (File.Exists(archiveFile))
-                {
-                    var parsed = JsonNode.Parse(File.ReadAllText(archiveFile)) as JsonObject;
-                    if (parsed is not null) existing = parsed;
-                }
-
-                existing[DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)] = archive;
-                File.WriteAllText(archiveFile,
-                    existing.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-                LogService.Info("Archived legacy settings keys: " + string.Join(", ", present));
-            }
-            catch (Exception ex)
-            {
-                // Never block a save on the archive; the keys are still dropped
-                // so they cannot be resurrected by the merge.
-                LogService.Error("Failed to archive legacy settings keys", ex);
-            }
-        }
-
-        RaiseSchemaVersion(root);
-        return present;
-    }
 
     /// <summary>
     /// REG-08: the schema version only ever moves forward — a downgrade of
@@ -164,9 +103,6 @@ public static class SettingsStorage
             root["schema_version"] = CurrentSchemaVersion;
     }
 
-    /// <summary>True when the JSON still carries Python-era keys (REG-03).</summary>
-    internal static bool HasLegacyKeys(JsonObject root)
-        => LegacyKeys.Any(root.ContainsKey);
 
     public static AppSettings LoadSettings()
     {
@@ -360,7 +296,6 @@ public static class SettingsStorage
                 LogService.Error("Settings save skipped: settings.json is unreadable and no backup exists");
                 return;
             }
-            MigrateLegacyKeys(root);
             RaiseSchemaVersion(root);
 
             // Program settings are always persisted.
@@ -421,7 +356,6 @@ public static class SettingsStorage
                 LogService.Error($"SetValue({key}) skipped: settings.json is unreadable and no backup exists");
                 return;
             }
-            MigrateLegacyKeys(root);
             root[key] = ToNode(value);
             WriteAtomic(root);
         }

@@ -14,7 +14,6 @@ Backup: `%APPDATA%\Reframe\settings.json.bak` — предыдущая удач�
 |---|---|
 | `settings.json.tmp-<guid>` | во время атомарной записи; удаляется сразу после неё (у каждого писателя свой временный файл — `REG-10`) |
 | `settings.json.corrupt-<timestamp>` | только если в `settings.json` неправильный JSON |
-| `settings.json.legacy.json` | разовый архив старых ключей Python-эры (`REG-03`); на работу не влияет |
 
 ## Сделать backup
 

@@ -131,7 +131,7 @@ public class CloseSaveRegressionTests
     }
 
     [Fact]
-    public void SaveSettingsKeepsUnknownAndLegacyFreeAfterMigration()
+    public void SaveSettingsKeepsUnknownKeysAndIgnoresLegacyOnes()
     {
         var file = WriteTempSettings(
             """{"theme_mode":"folder","custom_key":"keep-me","language":"en"}""");
@@ -143,8 +143,9 @@ public class CloseSaveRegressionTests
             var root = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
             Assert.Equal("keep-me", root["custom_key"]!.GetValue<string>());
             Assert.Equal("ru", root["language"]!.GetValue<string>());
-            // REG-03: legacy keys must not be rewritten.
-            Assert.False(root.ContainsKey("theme_mode"));
+            // No legacy migration anymore (2026-12-09): unknown/legacy keys
+            // stay in the file untouched - they are simply never read.
+            Assert.True(root.ContainsKey("theme_mode"));
             Assert.Equal(3, root["schema_version"]!.GetValue<int>());
         }
         finally
