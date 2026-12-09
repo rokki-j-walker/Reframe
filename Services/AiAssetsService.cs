@@ -24,22 +24,14 @@ public static class AiAssetsService
 {
     public const string RuntimeVersion = "v0.2.0";
     public const string ModelsVersion = "v0.2.5.0";
-    public const string StyleAnalyzerVersion = "0.1.4";
 
     public const string RuntimeAsset = "realesrgan-ncnn-vulkan-v0.2.0-windows.zip";
     public const string ModelsAsset = "realesrgan-ncnn-vulkan-20220424-windows.zip";
-    public const string StyleAnalyzerAsset = "WallLift-style-analyzer-0.1.4-windows-x64.zip";
 
     public const string RuntimeUrl =
         "https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan/releases/download/v0.2.0/" + RuntimeAsset;
     public const string ModelsUrl =
         "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/" + ModelsAsset;
-    public const string StyleAnalyzerUrl =
-        // The style analyzer ships from the current release: the old
-        // v0.1.4 release is a draft since 2026-12-09 (Python releases are
-        // hidden) and returns 404 to anonymous downloads. The asset file
-        // name keeps its own version (0.1.4) - it is pinned by hash.
-        "https://github.com/rokki-j-walker/Reframe/releases/download/v0.1.6/" + StyleAnalyzerAsset;
 
     public const string ClipRepo = "Xenova/clip-vit-base-patch32";
     public const string ClipFolderName = "clip-vit-base-patch32";
@@ -52,9 +44,6 @@ public static class AiAssetsService
     public static string RealEsrganDir => Path.Combine(ToolsDir, "realesrgan-ncnn-vulkan");
     public static string RealEsrganExe => Path.Combine(RealEsrganDir, "realesrgan-ncnn-vulkan.exe");
     public static string ClipModelDir => Path.Combine(ModelsDir, ClipFolderName);
-    public static string StyleAnalyzerDir => Path.Combine(ToolsDir, "walllift-style-analyzer");
-    public static string StyleAnalyzerExe => Path.Combine(StyleAnalyzerDir, "walllift-style-analyzer.exe");
-    public static string StyleAnalyzerVersionFile => Path.Combine(StyleAnalyzerDir, "VERSION");
 
     // The in-process classifier needs only the quantized ONNX model (153 MB
     // instead of ~606 MB of pytorch weights + tokenizer files - tokens are
@@ -140,8 +129,6 @@ public static class AiAssetsService
 
     public static bool IsClipModelAvailable(bool deep = false) => VerifyClip(deep).Ok;
 
-    public static bool IsStyleAnalyzerAvailable(bool deep = false)
-        => VerifyStyleAnalyzer(deep).Ok;
 
     private static AssetMessage Ok(string key, params (string Key, object? Value)[] args)
         => new(true, key, args);
@@ -159,7 +146,6 @@ public static class AiAssetsService
     {
         var expected = AssetIntegrity.ExpectedFor(fileName);
         var path = Path.Combine(RealEsrganDir, fileName);
-        if (fileName == StyleAnalyzerAsset) path = Path.Combine(StyleAnalyzerDir, fileName);
 
         if (!File.Exists(path) || !deep)
         {
@@ -373,62 +359,6 @@ public static class AiAssetsService
             }
         }
         if (ok) messages.Add(Ok("assets.check.clip_ok"));
-        return (ok, messages);
-    }
-
-    public static (bool Ok, List<AssetMessage> Messages) VerifyStyleAnalyzer(bool deep = true)
-        => VerifyStyleAnalyzerCore(deep, new VerifyCounter(null, default));
-
-    internal static (bool Ok, List<AssetMessage> Messages) VerifyStyleAnalyzerCore(
-        bool deep, VerifyCounter counter)
-    {
-        var messages = new List<AssetMessage>();
-        var ok = true;
-
-        messages.Add(CheckArchive(StyleAnalyzerAsset, StyleAnalyzerUrl, deep, counter));
-        if (messages.Any(m => !m.Ok)) ok = false;
-
-        if (!File.Exists(StyleAnalyzerExe) || new FileInfo(StyleAnalyzerExe).Length == 0)
-        {
-            ok = false;
-            messages.Add(Bad("assets.check.style_exe_missing", ("path", StyleAnalyzerExe)));
-        }
-        else
-        {
-            messages.Add(Ok("assets.check.style_exe_ok"));
-            if (deep)
-            {
-                // SEC-04: hash the extracted binary, not only the archive.
-                var check = CheckExtractedFile(StyleAnalyzerExe,
-                    Path.GetFileName(StyleAnalyzerExe), counter);
-                if (check is { } msg)
-                {
-                    if (!msg.Ok) ok = false;
-                    messages.Add(msg);
-                }
-            }
-        }
-
-        if (!File.Exists(StyleAnalyzerVersionFile))
-        {
-            ok = false;
-            messages.Add(Bad("assets.check.style_version_missing", ("path", StyleAnalyzerVersionFile)));
-        }
-        else
-        {
-            var version = File.ReadAllText(StyleAnalyzerVersionFile).Trim();
-            if (version != StyleAnalyzerVersion)
-            {
-                ok = false;
-                messages.Add(Bad("assets.check.style_version_mismatch",
-                    ("found", version), ("expected", StyleAnalyzerVersion)));
-            }
-            else
-            {
-                messages.Add(Ok("assets.check.style_version_ok", ("version", version)));
-            }
-        }
-
         return (ok, messages);
     }
 
@@ -736,38 +666,6 @@ public static class AiAssetsService
         return repaired;
     }
 
-    public static async Task DownloadStyleAnalyzerAsync(IProgress<AssetProgress>? progress, CancellationToken token)
-    {
-        Directory.CreateDirectory(StyleAnalyzerDir);
-        var archive = Path.Combine(StyleAnalyzerDir, StyleAnalyzerAsset);
-        // SEC-09: an intact archive is kept; only a missing/broken one is
-        // fetched again.
-        await DownloadArchiveIfBrokenAsync(StyleAnalyzerUrl, archive, StyleAnalyzerAsset, "style", progress, token);
-        AssetIntegrity.EnsureVerified(archive, StyleAnalyzerAsset);
-        VerifyZipArchive(archive);
-
-        var tempDir = Path.Combine(Path.GetTempPath(), "walllift_style_" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            ExtractZipSafe(archive, tempDir);
-            var exe = Directory.EnumerateFiles(tempDir, "walllift-style-analyzer.exe", SearchOption.AllDirectories)
-                .FirstOrDefault();
-            if (exe is null)
-                throw new UserMessageException("assets.error.style_exe_not_in_archive");
-
-            CopyDirectoryContents(Path.GetDirectoryName(exe)!, StyleAnalyzerDir);
-            File.WriteAllText(StyleAnalyzerVersionFile, StyleAnalyzerVersion);
-
-            var verification = VerifyStyleAnalyzer(deep: false);
-            if (!verification.Ok)
-                throw new UserMessageException("assets.error.verify_failed",
-                    ("report", FormatReport(verification.Messages)));
-        }
-        finally
-        {
-            TryDeleteDirectory(tempDir);
-        }
-    }
 
     /// <summary>
     /// Seconds without a single byte before a download is declared stalled

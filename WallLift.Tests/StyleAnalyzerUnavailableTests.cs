@@ -68,13 +68,9 @@ public class StyleAnalyzerUnavailableTests : IDisposable
     {
         // AC: after the assets are installed the batch must be quiet.
         CreateClipFiles();
-        InstallStyleAnalyzerStub();
 
         Assert.True(AiAssetsService.IsClipModelAvailable(),
             "the sandboxed CLIP model must be considered installed");
-        Assert.True(AiAssetsService.IsStyleAnalyzerAvailable(),
-            "the sandboxed style analyzer must be considered installed");
-
         var analyzer = new StyleAnalyzer();
         var warnings = new List<string>();
         analyzer.WarningSink = (_, summary, _) => warnings.Add(summary);
@@ -119,22 +115,6 @@ public class StyleAnalyzerUnavailableTests : IDisposable
     }
 
     /// <summary>
-    /// A helper stub that answers --output with a model name, installed at the
-    /// real StyleAnalyzerExe location (the availability check needs exe + VERSION).
-    /// </summary>
-    private void InstallStyleAnalyzerStub()
-    {
-        var buildDir = Path.Combine(_sandbox, "style-stub-src");
-        var exe = StubExeBuilder.Build(buildDir, "walllift-style-analyzer", StyleStubProgram);
-
-        var target = AiAssetsService.StyleAnalyzerDir;
-        Directory.CreateDirectory(target);
-        foreach (var file in Directory.GetFiles(Path.GetDirectoryName(exe)!))
-            File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
-
-        File.WriteAllText(AiAssetsService.StyleAnalyzerVersionFile, AiAssetsService.StyleAnalyzerVersion);
-    }
-
     private const string StyleStubProgram = """
         using System;
         using System.IO;

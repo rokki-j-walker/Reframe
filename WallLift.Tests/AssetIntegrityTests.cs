@@ -25,7 +25,6 @@ public class AssetIntegrityTests
         // Every asset the app can download must have a pin (fail closed).
         Assert.True(AssetIntegrity.Pinned.ContainsKey(AiAssetsService.RuntimeAsset));
         Assert.True(AssetIntegrity.Pinned.ContainsKey(AiAssetsService.ModelsAsset));
-        Assert.True(AssetIntegrity.Pinned.ContainsKey(AiAssetsService.StyleAnalyzerAsset));
 
         foreach (var (name, _) in ClipFiles())
             Assert.True(AssetIntegrity.Pinned.ContainsKey(name), "missing pin for " + name);

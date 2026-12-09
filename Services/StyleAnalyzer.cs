@@ -14,16 +14,6 @@ namespace WallLift.Services;
 /// </summary>
 public sealed class StyleAnalyzer
 {
-    /// <summary>AI-04: minutes a single helper run may take.</summary>
-    internal const int StyleTimeoutMinutes = 3;
-
-    /// <summary>
-    /// IMG-07: bound for awaiting the redirected pipe readers after the
-    /// helper was killed (see ImageProcessor.DrainAfterKillAsync) — a
-    /// descendant that inherited the pipe must not hang the style stage.
-    /// </summary>
-    internal TimeSpan DrainTimeout { get; set; } = TimeSpan.FromSeconds(15);
-
     private readonly ConcurrentDictionary<string, string> _cache = new(StringComparer.OrdinalIgnoreCase);
     private int _helperFailed;
     private int _reportedUnavailable;

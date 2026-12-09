@@ -11,7 +11,6 @@ namespace WallLift.Services;
 /// Sources:
 /// - Real-ESRGAN archives: hashed from the official release assets
 ///   (GitHub reports no digest for these older uploads).
-/// - Style analyzer: GitHub release asset digest.
 /// - CLIP: HuggingFace LFS oid (= sha256) of the quantized ONNX model
 ///   from Xenova/clip-vit-base-patch32 (onnx/model_quantized.onnx).
 ///
@@ -32,9 +31,6 @@ public static class AssetIntegrity
             [AiAssetsService.ModelsAsset] =
                 "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d",
 
-            // github.com/rokki-j-walker/Reframe/releases/tag/v0.1.6 (asset digest)
-            [AiAssetsService.StyleAnalyzerAsset] =
-                "3f6a4095d633ce9a2532a46c067d5a1d98759577a70739df5430e4732b872c5e",
 
             // huggingface.co/Xenova/clip-vit-base-patch32 (onnx/model_quantized.onnx)
             ["model_quantized.onnx"] =

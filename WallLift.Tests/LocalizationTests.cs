@@ -73,7 +73,7 @@ public class LocalizationTests
             "common.error_unexpected", "common.network_error",
             "update.check_failed", "update.error.empty", "update.error.incomplete",
             "assets.check.realesrgan_exe_ok", "assets.check.realesrgan_exe_missing",
-            "assets.check.clip_ok", "assets.check.style_version_mismatch",
+            "assets.check.clip_ok",
             "assets.error.verify_failed", "assets.error.download_empty",
             "assets.error.archive_corrupt", "assets.error.archive_unsafe",
         };

@@ -145,15 +145,6 @@ public class AiLaunchGateTests : IDisposable
         return (processor, fallbacks);
     }
 
-    private static string InstallStyleAnalyzerStub()
-    {
-        var target = AiAssetsService.StyleAnalyzerDir;
-        var exe = CopyToolFiles(StyleStubExe.Value, target);
-        File.WriteAllText(AiAssetsService.StyleAnalyzerVersionFile,
-            AiAssetsService.StyleAnalyzerVersion);
-        return exe;
-    }
-
     /// <summary>Helper stubs need their whole output folder next to the exe.</summary>
     private static string CopyToolFiles(string sourceExe, string targetDir)
     {
@@ -216,15 +207,7 @@ public class AiLaunchGateTests : IDisposable
         return StubExeBuilder.Build(dir, "realesrgan-ncnn-vulkan", RealesrganStubProgram);
     });
 
-    private static readonly Lazy<string> StyleStubExe = new(() =>
-    {
-        var dir = Path.Combine(Path.GetTempPath(), "walllift_sec16_style_" + Guid.NewGuid().ToString("N"));
-        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-        {
-            try { Directory.Delete(dir, true); } catch { }
-        };
-        return StubExeBuilder.Build(dir, "walllift-style-analyzer", StyleStubProgram);
-    });
+
 
     private const string RealesrganStubProgram = """
         using System;

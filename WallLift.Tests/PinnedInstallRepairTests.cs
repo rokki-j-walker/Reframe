@@ -83,32 +83,5 @@ public class PinnedInstallRepairTests : IDisposable
 
     // ---- SEC-08: scope -------------------------------------------------
 
-    [Fact]
-    public void StyleAnalyzerSurvivesDownloadWithoutStyleScope()
-    {
-        // SEC-08: an AI-upscale-only download must never delete the style
-        // analyzer — it is outside its scope and is not re-downloaded.
-        Directory.CreateDirectory(Path.GetDirectoryName(AiAssetsService.StyleAnalyzerExe)!);
-        File.WriteAllText(AiAssetsService.StyleAnalyzerExe, "corrupt style analyzer");
-
-        var removed = AiAssetsService.PreparePinnedInstall(includeStyleAnalysis: false, out var realRemoved);
-
-        Assert.Equal(0, removed);
-        Assert.Equal(0, realRemoved);
-        Assert.True(File.Exists(AiAssetsService.StyleAnalyzerExe),
-            "the style analyzer must survive a download without style scope");
-    }
-
-    [Fact]
-    public void StyleOnlyRepairDoesNotCountAsRealRemoved()
-    {
-        // SEC-08: realRemoved drives the runtime re-download in
-        // DownloadMissingAsync — a style-only repair must keep it at 0.
-        Directory.CreateDirectory(Path.GetDirectoryName(AiAssetsService.StyleAnalyzerExe)!);
-        File.WriteAllText(AiAssetsService.StyleAnalyzerExe, "corrupt style analyzer");
-
-        AiAssetsService.PreparePinnedInstall(includeStyleAnalysis: true, out var realRemoved);
-
-        Assert.Equal(0, realRemoved);
-    }
+    
 }
