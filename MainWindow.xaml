@@ -46,7 +46,7 @@
                           ToolTip="{loc:Loc titlebar.language_tooltip}">
                     <controls:AppComboBox.ItemTemplate>
                         <DataTemplate>
-                            <TextBlock Text="{Binding Display}" />
+                            <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" />
                         </DataTemplate>
                     </controls:AppComboBox.ItemTemplate>
                 </controls:AppComboBox>
@@ -138,11 +138,11 @@
                                      AutomationProperties.Name="{loc:Loc settings.folder.path}"
                                      ToolTip="{loc:Loc settings.folder.path}" />
                             <Button Grid.Column="1" Style="{StaticResource SecondaryButton}"
-                                    Width="38" MinWidth="38" Height="32" Padding="0" Margin="6,0,0,0"
+                                    Width="42" MinWidth="42" Height="36" Padding="0" Margin="6,0,0,0"
                                     Click="BrowseFolder_Click"
                                     ToolTip="{loc:Loc settings.folder.choose_tooltip}"
                                     AutomationProperties.Name="{loc:Loc settings.folder.choose_tooltip}">
-                                <materialDesign:PackIcon Kind="FolderOpen" Width="16" Height="16" />
+                                <materialDesign:PackIcon Kind="FolderOpen" Width="18" Height="18" />
                             </Button>
                             <Button Grid.Column="2" Style="{StaticResource SecondaryButton}"
                                     Height="32" MinWidth="58" Margin="4,0,0,0"
@@ -178,7 +178,7 @@
                                       Margin="0,0,8,0">
                                 <controls:AppComboBox.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding Label}" />
+                                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
                                     </DataTemplate>
                                 </controls:AppComboBox.ItemTemplate>
                             </controls:AppComboBox>
@@ -240,7 +240,7 @@
                                       Margin="0,0,10,0">
                                 <controls:AppComboBox.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding Label}" />
+                                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
                                     </DataTemplate>
                                 </controls:AppComboBox.ItemTemplate>
                             </controls:AppComboBox>

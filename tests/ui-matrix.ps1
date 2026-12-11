@@ -179,7 +179,11 @@ function Assert-ButtonNames($tag, $root) {
 # ---------- process / window plumbing -------------------------------------
 
 function Write-SandboxSettings([string]$dir, [string]$lang, [string]$theme) {
-    $wall = Join-Path $dir 'WallLift'
+    # The app's profile folder: renamed WallLift -> Reframe in a155a5c -
+    # writing to the old subdir meant the sandbox settings were never read
+    # (first launch + OS-language override -> ru, and the dialog blocked
+    # Start-App -> "main window did not appear").
+    $wall = Join-Path $dir 'Reframe'
     if (-not (Test-Path $wall)) { New-Item -ItemType Directory -Force -Path $wall | Out-Null }
     $json = '{"schema_version":3,"language":"' + $lang + '","appearance_mode":"' + $theme + '"}'
     Set-Content -Path (Join-Path $wall 'settings.json') -Value $json -Encoding UTF8
