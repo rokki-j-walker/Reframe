@@ -55,7 +55,7 @@ if ($Screen -ge 2 -and -not $hasSecondary) {
 
 # The single-instance mutex is global: a running WallLift would swallow the
 # arguments (and receive them in its own, non-sandboxed session).
-$running = @(Get-Process -Name "WallLift" -ErrorAction SilentlyContinue)
+$running = @(Get-Process -Name "Reframe" -ErrorAction SilentlyContinue)
 if ($running.Count -gt 0) {
     throw "Reframe is already running (PID $($running[0].Id)) — close it before this check."
 }
@@ -65,7 +65,9 @@ $sandbox = Join-Path ([System.IO.Path]::GetTempPath()) `
 $folderA = Join-Path $sandbox "folderA"
 $folderB = Join-Path $sandbox "folderB"
 $folderC = Join-Path $sandbox "folderC"
-$settingsDir = Join-Path $sandbox "WallLift"
+# The app's profile folder: renamed WallLift -> Reframe in a155a5c (same
+# fix as ui-matrix.ps1) - settings written to the old subdir were never read.
+$settingsDir = Join-Path $sandbox "Reframe"
 $settingsFile = Join-Path $settingsDir "settings.json"
 
 $oldAppData = $env:APPDATA
