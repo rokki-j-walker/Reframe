@@ -217,8 +217,47 @@ public class SettingsStorageBranchTests : IDisposable
 
         SettingsStorage.SaveSettings(new AppSettings { Language = "ru" }, saveProcessing: false);
 
-        // RaiseSchemaVersion only ever raises, so a newer file stays newer —
+        // RaiseSchemaVersion only ever raises, so a newer file stays newer -
         // an older client must not claim it understands schema 99.
         Assert.Equal(99, Read(_main)["schema_version"]!.GetValue<int>());
+    }
+
+    // ---- Этап 2: the AI block and the retired exe-era keys ----
+
+    [Fact]
+    public void AiBlockRoundTripsAndRetiredKeysAreNotResurrected()
+    {
+        // A pre-Этап-2 file still carries ai_exe_path/ai_thread_config:
+        // reading them must not throw (the fields are gone) and the AI
+        // block that survived must round-trip with its values.
+        Write(_main, """
+            {"schema_version":3,"language":"en",
+             "ai_exe_path":"C:\\old\\realesrgan-ncnn-vulkan.exe",
+             "ai_thread_config":"2:3:2",
+             "ai_model":"realesrgan-x4plus-anime","ai_scale":2,
+             "ai_gpu_id":1,"ai_tile_size":64,"ai_cooldown_seconds":1.5}
+            """);
+
+        var loaded = SettingsStorage.LoadSettings();
+        Assert.Equal("realesrgan-x4plus-anime", loaded.AiModel);
+        Assert.Equal(2, loaded.AiScale);
+        Assert.Equal(1, loaded.AiGpuId);
+        Assert.Equal(64, loaded.AiTileSize);
+        Assert.Equal(1.5, loaded.AiCooldownSeconds);
+
+        // A fresh save (no merge base) writes the AI block back and must not
+        // reintroduce the retired keys. The AI keys are processing keys, so
+        // this save must opt into them (saveProcessing: true).
+        File.Delete(_main);
+        SettingsStorage.SaveSettings(loaded, saveProcessing: true);
+
+        var saved = Read(_main);
+        Assert.Equal("realesrgan-x4plus-anime", saved["ai_model"]!.GetValue<string>());
+        Assert.Equal(2, saved["ai_scale"]!.GetValue<int>());
+        Assert.Equal(1, saved["ai_gpu_id"]!.GetValue<int>());
+        Assert.Equal(64, saved["ai_tile_size"]!.GetValue<int>());
+        Assert.Equal(1.5, saved["ai_cooldown_seconds"]!.GetValue<double>());
+        Assert.False(saved.ContainsKey("ai_exe_path"));
+        Assert.False(saved.ContainsKey("ai_thread_config"));
     }
 }
