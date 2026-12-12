@@ -45,6 +45,10 @@ public static class AiAssetsService
     public static string RealEsrganExe => Path.Combine(RealEsrganDir, "realesrgan-ncnn-vulkan.exe");
     public static string ClipModelDir => Path.Combine(ModelsDir, ClipFolderName);
 
+    // The in-process upscaler's models (Этап 2): one fp32 ONNX file per
+    // dropdown key, "<model>.onnx", pinned like the CLIP model.
+    public static string OnnxModelDir => Path.Combine(ModelsDir, "onnx");
+
     // The in-process classifier needs only the quantized ONNX model (153 MB
     // instead of ~606 MB of pytorch weights + tokenizer files - tokens are
     // baked into ClipStyleAnalyzer). Remote path inside the repo: onnx/.

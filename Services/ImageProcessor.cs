@@ -23,9 +23,6 @@ public sealed class ImageProcessor : IDisposable
     private const int MaxStatsEntries = 2000;
     internal const long MaxPixels = 200_000_000;
 
-    /// <summary>AI-04: minutes a single Real-ESRGAN run may take.</summary>
-    internal const int AiTimeoutMinutes = 5;
-
     /// <summary>
     /// True when the AI output (input × scale²) fits into the pixel budget.
     /// Guards against the 200 MP × 4 = 3.2 GP blow-up (REL-11).
@@ -210,26 +207,9 @@ public sealed class ImageProcessor : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly ManualResetEventSlim _pauseEvent = new(true);
     private readonly object _outputLock = new();
-    /// <summary>Guards the AI parameter triple and its persistence (REL-26).</summary>
-    private readonly object _settingsLock = new();
     private readonly HashSet<string> _reservedOutputs = new(StringComparer.OrdinalIgnoreCase);
     private readonly StyleAnalyzer _styleAnalyzer = new();
     private bool _disposed;
-
-    /// <summary>
-    /// IMG-07: how long a single Real-ESRGAN run may take before it is
-    /// killed. An instance property (instead of the <see cref="AiTimeoutMinutes"/>
-    /// constant alone) so tests can exercise the kill path without waiting
-    /// the full five minutes.
-    /// </summary>
-    internal TimeSpan AiTimeout { get; set; } = TimeSpan.FromMinutes(AiTimeoutMinutes);
-
-    /// <summary>
-    /// IMG-07: bound for awaiting the redirected pipe readers after the
-    /// process was killed. A descendant that inherited the pipe can keep it
-    /// open forever, which used to hang the worker for the whole run.
-    /// </summary>
-    internal TimeSpan DrainTimeout { get; set; } = TimeSpan.FromSeconds(15);
 
     public CancellationToken Token => _cts.Token;
     public bool IsPaused => !_pauseEvent.IsSet;
@@ -1451,6 +1431,14 @@ public sealed class ImageProcessor : IDisposable
         return SKEncodedOrigin.TopLeft;
     }
 
+    /// <summary>
+    /// Этап 2: the upscale runs in-process through ONNX Runtime (DirectML,
+    /// CPU fallback) — no external executable, no SEC-16 pin gate, no
+    /// gpu/tile/threads retry ladder (the session picks DML device ->
+    /// device 0 -> CPU itself). Returns a %TEMP% PNG path with the same
+    /// contract the ncnn tool produced: decoded downstream, budget-checked,
+    /// resized to the target.
+    /// </summary>
     /// <param name="source">
     /// Already-decoded, orientation-applied source. Passing it in avoids a
     /// second full decode of the input (PERF-07); it is only read, never
@@ -1458,365 +1446,46 @@ public sealed class ImageProcessor : IDisposable
     /// </param>
     private async Task<string> RunAiUpscaleAsync(string file, string model, SKBitmap source)
     {
-        var executable = Settings.AiExePath;
-        if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
-        {
-            // LOC-06: the path goes into FileName so Summary renders
-            // "…not found: <path>" instead of nesting the localized text.
-            throw new FileNotFoundException(
-                LocalizationService.T("processor.realesrgan_missing", ("path", executable)),
-                executable);
-        }
+        var scale = Math.Max(1, Settings.AiScale);
+        var token = Token;
+        LogService.Info($"AI upscale (in-process): {file} -> {model} x{scale}");
 
-        // SEC-16: deep-verify the pinned upscaler once per session, right
-        // before its first launch — the pin used to be checked only by an
-        // explicit Verify/Download, leaving a window in which the file under
-        // the tools folder could be swapped (AI-03: a custom executable
-        // outside the tools dir is never hashed against the pin).
-        AiLaunchGuard.EnsureVerified(executable);
-
-        var tempDir = Path.Combine(Path.GetTempPath(), "walllift_ai_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
+        var bitmap = await Task.Run(() => RealEsrganUpscaler.Upscale(
+            source, model, scale, Settings.AiTileSize, Settings.AiGpuId, token), token);
         try
         {
-            // Always feed an oriented PNG to the external tool; this keeps
-            // EXIF-rotated photos correct and avoids format support differences.
-            var inputForAi = Path.Combine(tempDir, "input.png");
-            using (var image = SKImage.FromBitmap(source))
-            using (var data = image.Encode(SKEncodedImageFormat.Png, 100)
-                              ?? throw new LocalizedMessageException(LocalizationService.T("processor.error.ai_input")))
-            using (var stream = new FileStream(inputForAi, FileMode.Create, FileAccess.Write, FileShare.None))
+            var outputFromAi = Path.Combine(Path.GetTempPath(),
+                "walllift_ai_result_" + Guid.NewGuid().ToString("N") + ".png");
+            try
             {
-                data.SaveTo(stream);
-            }
-
-            var outputFromAi = Path.Combine(tempDir, "ai_output.png");
-            var attempts = BuildAiAttempts();
-            var stdout = "";
-            var stderr = "";
-            var commandLine = "";
-
-            foreach (var attempt in attempts)
-            {
-                Token.ThrowIfCancellationRequested();
-                TryDelete(outputFromAi);
-
-                // Log EVERY attempt, not only fallbacks: the 2026-12-09
-                // machine freeze left no trace of the gpu/tile the process
-                // was started with (the log just stopped mid-verification).
-                LogService.Info($"AI upscale start: gpu={attempt.Gpu}, tile={attempt.Tile}, " +
-                    $"threads={attempt.Threads}, model={model}");
-
-                var result = await TryRunAiProcessAsync(executable, inputForAi, outputFromAi,
-                    model, attempt.Gpu, attempt.Tile, attempt.Threads);
-                stdout = result.Stdout;
-                stderr = result.Stderr;
-                commandLine = result.Command;
-
-                if (result.Ok)
+                using (var data = SKImage.FromBitmap(bitmap).Encode(SKEncodedImageFormat.Png, 100)
+                           ?? throw new LocalizedMessageException(
+                               LocalizationService.T("processor.error.ai_input")))
+                using (var stream = new FileStream(outputFromAi, FileMode.Create,
+                           FileAccess.Write, FileShare.None))
                 {
-                    // REL-26: workers update the AI triple under one lock so
-                    // a concurrent BuildAiAttempts/SaveSettings can never
-                    // observe (or persist) a half-updated mixture.
-                    lock (_settingsLock)
-                    {
-                        if (attempt.Gpu != Settings.AiGpuId ||
-                            attempt.Tile != Settings.AiTileSize ||
-                            attempt.Threads != Settings.AiThreadConfig)
-                        {
-                            LogService.Info($"AI fallback: gpu={attempt.Gpu}, tile={attempt.Tile}, threads={attempt.Threads}");
-                            Settings.AiGpuId = attempt.Gpu;
-                            Settings.AiTileSize = attempt.Tile;
-                            Settings.AiThreadConfig = attempt.Threads;
-                            PersistAiFallbackSettings();
-                        }
-                    }
-
-                    var finalOutput = Path.Combine(Path.GetTempPath(),
-                        "walllift_ai_result_" + Guid.NewGuid().ToString("N") + ".png");
-                    try
-                    {
-                        // Same volume: a move avoids copying a multi-MB 4x PNG.
-                        try
-                        {
-                            File.Move(outputFromAi, finalOutput, true);
-                        }
-                        catch (IOException)
-                        {
-                            File.Copy(outputFromAi, finalOutput, true);
-                        }
-
-                        if (Settings.AiCooldownSeconds > 0)
-                            await Task.Delay(TimeSpan.FromSeconds(Settings.AiCooldownSeconds), Token);
-                    }
-                    catch
-                    {
-                        // REL-23: anything that leaves this method without
-                        // returning the file (a cancel during the cooldown
-                        // above) must remove the %TEMP% copy — otherwise a
-                        // multi-hundred-MB orphan stays forever.
-                        TryDelete(finalOutput);
-                        throw;
-                    }
-
-                    return finalOutput;
+                    data.SaveTo(stream);
                 }
 
-                if (!IsGpuRelatedError(stdout + "\n" + stderr))
-                    break;
+                if (Settings.AiCooldownSeconds > 0)
+                    await Task.Delay(TimeSpan.FromSeconds(Settings.AiCooldownSeconds), token);
             }
-
-            if (!File.Exists(outputFromAi) || new FileInfo(outputFromAi).Length == 0)
+            catch
             {
-                // IMG-02: the output file is really missing/empty — that is the
-                // "did not create an output file" case. LOC-06: the multi-KB
-                // cmd/stdout/stderr dump is the *detail* (tooltip/report/log);
-                // the summary stays one short line.
-                throw new LocalizedMessageException(
-                    LocalizationService.T("processor.realesrgan_no_output_short"),
-                    new InvalidOperationException(LocalizationService.T("processor.realesrgan_no_output",
-                        ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr))));
+                // REL-23: anything that leaves this method without returning
+                // the file must remove the %TEMP% copy — otherwise a
+                // multi-hundred-MB orphan stays forever.
+                TryDelete(outputFromAi);
+                throw;
             }
 
-            // IMG-02: the tool produced a non-empty file yet every attempt
-            // failed (exit != 0) — the run failed, not the output.
-            throw new LocalizedMessageException(
-                LocalizationService.T("processor.realesrgan_failed_short"),
-                new InvalidOperationException(LocalizationService.T("processor.realesrgan_failed",
-                    ("cmd", commandLine), ("stdout", stdout), ("stderr", stderr))));
+            return outputFromAi;
         }
         finally
         {
-            TryDeleteDirectory(tempDir);
+            bitmap.Dispose();
         }
     }
-
-    /// <summary>
-    /// Persist working AI fallback parameters so the next run starts with
-    /// them instead of repeating the failing configuration (REL-11).
-    /// </summary>
-    private void PersistAiFallbackSettings()
-    {
-        // REG-06: the user opted out of "Save last settings" — a fallback
-        // during a run must not silently rewrite the processing keys.
-        if (!Settings.SaveSettings)
-        {
-            LogService.Info("AI fallback parameters not persisted: saving settings is disabled");
-            return;
-        }
-
-        try
-        {
-            SettingsStorage.SaveSettings(Settings, saveProcessing: true);
-        }
-        catch (Exception ex)
-        {
-            LogService.Error("Failed to persist AI fallback parameters", ex);
-        }
-    }
-
-    private List<AiAttempt> BuildAiAttempts()
-    {
-        var attempts = new List<AiAttempt>();
-        void Add(int gpu, int tile, string threads)
-        {
-            if (!attempts.Any(a => a.Gpu == gpu && a.Tile == tile && a.Threads == threads))
-                attempts.Add(new AiAttempt(gpu, tile, threads));
-        }
-
-        // REL-26: snapshot the triple under the same lock the writers use.
-        int configuredGpu;
-        int configuredTile;
-        string configuredThreads;
-        lock (_settingsLock)
-        {
-            configuredGpu = Settings.AiGpuId;
-            configuredTile = Settings.AiTileSize;
-            configuredThreads = Settings.AiThreadConfig;
-        }
-
-        var gpus = GpuService.GetOptions();
-        var selected = GpuService.Resolve(configuredGpu);
-        var preferred = gpus.FirstOrDefault(g => !g.IsIntegrated);
-
-        if (selected.IsIntegrated && preferred is not null && preferred.Index != selected.Index)
-        {
-            // Integrated GPUs often fail with vkAllocateMemory; start with the
-            // discrete adapter and a conservative tile.
-            Add(preferred.Index, Math.Min(configuredTile, 128), "1:1:1");
-            Add(preferred.Index, 64, "1:1:1");
-            Add(selected.Index, Math.Min(configuredTile, 64), "1:1:1");
-            return attempts;
-        }
-
-        Add(configuredGpu, configuredTile, configuredThreads);
-        if (configuredGpu != 0)
-        {
-            Add(0, Math.Min(configuredTile, 128), "1:1:1");
-            Add(0, 64, "1:1:1");
-        }
-        Add(configuredGpu, Math.Min(configuredTile, 128), "1:1:1");
-        Add(configuredGpu, 64, "1:1:1");
-        return attempts;
-    }
-
-    private static bool IsGpuRelatedError(string text)
-    {
-        return text.Contains("vkAllocateMemory", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("vulkan", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("out of memory", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("gpu", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private async Task<(bool Ok, string Stdout, string Stderr, string Command)> TryRunAiProcessAsync(
-        string executable, string inputForAi, string outputFromAi, string model,
-        int gpuId, int tileSize, string threads)
-    {
-        var psi = new ProcessStartInfo(executable)
-        {
-            WorkingDirectory = Path.GetDirectoryName(executable) ?? Path.GetTempPath(),
-            CreateNoWindow = true,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        psi.ArgumentList.Add("-i");
-        psi.ArgumentList.Add(inputForAi);
-        psi.ArgumentList.Add("-o");
-        psi.ArgumentList.Add(outputFromAi);
-        psi.ArgumentList.Add("-n");
-        psi.ArgumentList.Add(model);
-        psi.ArgumentList.Add("-s");
-        psi.ArgumentList.Add(Settings.AiScale.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add("png");
-        psi.ArgumentList.Add("-g");
-        psi.ArgumentList.Add(gpuId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        psi.ArgumentList.Add("-t");
-        psi.ArgumentList.Add(tileSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        psi.ArgumentList.Add("-j");
-        psi.ArgumentList.Add(threads);
-
-        var commandLine = executable + " " + string.Join(" ", psi.ArgumentList.Select(Quote));
-        ProcessErrorMode.SuppressDialogs();
-        using var process = Process.Start(psi)
-            ?? throw new LocalizedMessageException(LocalizationService.T("processor.error.ai_start"));
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(Token);
-        var stderrTask = process.StandardError.ReadToEndAsync(Token);
-
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        timeout.CancelAfter(AiTimeout);
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            try { process.Kill(entireProcessTree: true); } catch { }
-
-            // REL-24: observe the reader tasks of the killed process so the
-            // abandoned ReadToEndAsync cannot raise an unobserved exception.
-            // IMG-07: ...but with a bound — a descendant that survived the
-            // tree kill and inherited the pipe would hang this worker (and the
-            // whole run at MaxWorkers=1) forever.
-            await DrainAfterKillAsync(stdoutTask, stderrTask, DrainTimeout, Token);
-
-            // AI-04: a real user cancel must stay a cancel (the file is
-            // dropped on purpose), while the 5-minute timeout is an error —
-            // it falls back to a standard resize instead of losing the file.
-            if (Token.IsCancellationRequested)
-                throw new OperationCanceledException(Token);
-
-            throw new LocalizedMessageException(LocalizationService.T(
-                "processor.error.ai_timeout", ("minutes", AiTimeoutMinutes)));
-        }
-
-        // IMG-07: the tool exited, but a surviving descendant may still hold
-        // the write end of its pipes — never await those readers unbounded.
-        var (stdout, stderr) = await ReadPipesAsync(stdoutTask, stderrTask, DrainTimeout, Token);
-        if (Token.IsCancellationRequested)
-            throw new OperationCanceledException(Token);
-
-        var ok = process.ExitCode == 0 && File.Exists(outputFromAi) &&
-                 new FileInfo(outputFromAi).Length > 0;
-        return (ok, stdout, stderr, commandLine);
-    }
-
-    /// <summary>
-    /// IMG-07: time-boxed drain of the pipe readers of a killed process (shared
-    /// with <see cref="StyleAnalyzer"/>). The readers are always left observed
-    /// (REL-24) even when the drain times out and the tasks are abandoned.
-    /// </summary>
-    internal static async Task DrainAfterKillAsync(
-        Task stdoutTask, Task stderrTask, TimeSpan timeout, CancellationToken token)
-    {
-        var drain = Task.WhenAll(stdoutTask, stderrTask);
-        try
-        {
-            await drain.WaitAsync(timeout, token);
-        }
-        catch (TimeoutException)
-        {
-            LogService.Warning(
-                $"Pipe readers still pending {timeout.TotalSeconds:0.#}s after the process was killed; abandoning them (IMG-07)");
-            ObserveLater(drain);
-        }
-        catch (OperationCanceledException)
-        {
-            // A user cancel abandons the readers too; keep them observed.
-            ObserveLater(drain);
-        }
-        catch (Exception ex)
-        {
-            // A broken pipe is expected after a kill — the await observed it.
-            LogService.Warning("Pipe reader drain failed: " + ex.Message);
-        }
-    }
-
-    /// <summary>
-    /// IMG-07: bounded await of both pipe readers of a process that already
-    /// exited (shared with <see cref="StyleAnalyzer"/>). Returns empty strings
-    /// when a surviving descendant keeps the pipe open past
-    /// <paramref name="timeout"/> — stdout/stderr are only diagnostics, and
-    /// the caller still has the exit code and the output file to judge the run.
-    /// </summary>
-    internal static async Task<(string Stdout, string Stderr)> ReadPipesAsync(
-        Task<string> stdoutTask, Task<string> stderrTask, TimeSpan timeout, CancellationToken token)
-    {
-        var both = Task.WhenAll(stdoutTask, stderrTask);
-        try
-        {
-            await both.WaitAsync(timeout, token);
-            return (stdoutTask.Result, stderrTask.Result);
-        }
-        catch (TimeoutException)
-        {
-            LogService.Warning(
-                $"Pipe readers still pending {timeout.TotalSeconds:0.#}s after the process exited; abandoning them (IMG-07)");
-            ObserveLater(both);
-            return ("", "");
-        }
-        catch (OperationCanceledException)
-        {
-            ObserveLater(both);
-            throw;
-        }
-    }
-
-    /// <summary>IMG-07: attach a continuation that touches
-    /// <see cref="Task.Exception"/> so an abandoned reader task can never
-    /// surface as an unobserved task exception.</summary>
-    internal static void ObserveLater(Task task)
-        => task.ContinueWith(
-            static abandoned => _ = abandoned.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-
-    private readonly record struct AiAttempt(int Gpu, int Tile, string Threads);
-
-    private static string Quote(string value) => value.Contains(' ') ? "\"" + value + "\"" : value;
-
     private void Finish(bool cancelled, int errorsCount)
     {
         Finished?.Invoke(cancelled, errorsCount, ResultDir);

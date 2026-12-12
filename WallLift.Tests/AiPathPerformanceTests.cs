@@ -27,17 +27,22 @@ public class AiPathPerformanceTests
         Assert.Contains("RunAiUpscaleAsync(string file, string model, SKBitmap source)", code);
         // The method must not decode the input file again.
         var body = code[code.IndexOf("RunAiUpscaleAsync(string file", StringComparison.Ordinal)..];
-        var end = body.IndexOf("BuildAiAttempts", StringComparison.Ordinal);
+        var end = body.IndexOf("private void Finish", StringComparison.Ordinal);
         Assert.True(end > 0, "RunAiUpscaleAsync body not found");
         Assert.DoesNotContain("DecodeOriented(file)", body[..end]);
+        // Этап 2: the run goes through the in-process ONNX upscaler.
+        Assert.Contains("RealEsrganUpscaler.Upscale", body[..end]);
     }
 
     [Fact]
-    public void AiOutputIsMovedNotCopied()
+    public void AiOutputIsWrittenOnceNotCopied()
     {
         var code = ReadImageProcessor();
-        // A move avoids duplicating a multi-megabyte 4x PNG on disk.
-        Assert.Contains("File.Move(outputFromAi, finalOutput, true)", code);
+        // The ×4 PNG is encoded directly into the final %TEMP% result file —
+        // one write, no second multi-hundred-MB copy on disk.
+        Assert.Contains("FileStream(outputFromAi, FileMode.Create", code);
+        Assert.DoesNotContain("File.Copy(outputFromAi", code);
+        Assert.DoesNotContain("File.Move(outputFromAi", code);
     }
 
     [Fact]

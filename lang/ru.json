@@ -138,6 +138,7 @@
     "processor.done": "Готово",
     "processor.standard_resize": "Обычное изменение размера...",
     "processor.auto_model": "Автовыбор модели: {model}",
+    "processor.model_missing": "Файл модели ИИ не найден:\n{path}",
     "processor.realesrgan_missing": "Real-ESRGAN EXE не найден:\n{path}",
     "processor.realesrgan_failed": "Real-ESRGAN завершился с ошибкой.\n\nCMD: {cmd}\n\nSTDOUT:\n{stdout}\n\nSTDERR:\n{stderr}",
     "processor.realesrgan_no_output": "Real-ESRGAN не создал выходной файл.\n\nCMD: {cmd}\n\nSTDOUT:\n{stdout}\n\nSTDERR:\n{stderr}",

@@ -109,8 +109,9 @@ public class OutputOverwriteTests : IDisposable
         Assert.Equal(3, CountOccurrences(code, "MoveIntoPlace(temp, path);"));
         Assert.Contains("MoveIntoPlace(temp, destination);", code);
         Assert.Contains("File.Move(temp, destination, Settings.OverwriteFiles)", code);
-        // The AI result move (temp → %TEMP%) is not a destination write.
-        Assert.Contains("File.Move(outputFromAi, finalOutput, true)", code);
+        // Этап 2: the AI result is encoded straight into %TEMP% — it is not
+        // a destination write and must never go through MoveIntoPlace.
+        Assert.DoesNotContain("MoveIntoPlace(outputFromAi", code);
     }
 
     private static (string Root, string Source, string OutDir) CreateWorkspace()

@@ -138,6 +138,7 @@
     "processor.done": "Done",
     "processor.standard_resize": "Standard resize...",
     "processor.auto_model": "Auto-selected model: {model}",
+    "processor.model_missing": "AI model file not found:\n{path}",
     "processor.realesrgan_missing": "Real-ESRGAN EXE not found:\n{path}",
     "processor.realesrgan_failed": "Real-ESRGAN failed.\n\nCMD: {cmd}\n\nSTDOUT:\n{stdout}\n\nSTDERR:\n{stderr}",
     "processor.realesrgan_no_output": "Real-ESRGAN did not create an output file.\n\nCMD: {cmd}\n\nSTDOUT:\n{stdout}\n\nSTDERR:\n{stderr}",
