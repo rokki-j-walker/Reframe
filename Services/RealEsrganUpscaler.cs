@@ -54,7 +54,13 @@ internal static class RealEsrganUpscaler
         return Path.Combine(ModelDir, name + ".onnx");
     }
 
-    public static bool ModelExists(string? model) => File.Exists(ModelPathFor(model));
+    public static bool ModelExists(string? model)
+    {
+        var path = ModelPathFor(model);
+        // An empty file is not a model (the old preflight rejected empty
+        // .bin/.param files the same way).
+        return File.Exists(path) && new FileInfo(path).Length > 0;
+    }
 
     private static readonly object SessionLock = new();
     private static readonly Dictionary<string, InferenceSession> Sessions = new();

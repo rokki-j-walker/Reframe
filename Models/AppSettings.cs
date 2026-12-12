@@ -12,7 +12,6 @@ public class AppSettings
     public bool UseAi { get; set; }
     public bool UseThreads { get; set; } = true;
     public int MaxWorkers { get; set; } = 4;
-    public string AiExePath { get; set; } = "";
     public string AiModel { get; set; } = "realesrgan-x4plus";
     public int AiScale { get; set; } = 4;
     public bool KeepOriginalIfNoResize { get; set; } = true;
@@ -22,7 +21,6 @@ public class AppSettings
     public bool SaveSettings { get; set; } = true;
     public int AiGpuId { get; set; }
     public int AiTileSize { get; set; } = 128;
-    public string AiThreadConfig { get; set; } = "1:1:1";
     public double AiCooldownSeconds { get; set; } = 0.5;
 
     // Interface / program settings

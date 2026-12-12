@@ -56,7 +56,7 @@ public class AiPanelThreadingTests
     }
 
     [Fact]
-    public void VerifyClickReadsTheCombosOnTheUiThread()
+    public void VerifyClickReadsNoControlsOnTheWorker()
     {
         var body = BodyBetween(
             "private async void Verify_Click",
@@ -65,17 +65,9 @@ public class AiPanelThreadingTests
         var work = body.IndexOf("await Task.Run", StringComparison.Ordinal);
         Assert.True(work >= 0, "Verify_Click: no background work found");
 
-        // Both combo reads must be hoisted in front of Task.Run...
-        foreach (var marker in new[] { "ModelCombo.SelectedItem", "ScaleCombo.SelectedItem" })
-        {
-            var at = body.IndexOf(marker, StringComparison.Ordinal);
-            Assert.True(at >= 0, $"expected {marker} to be read by the handler");
-            Assert.True(at < work,
-                $"{marker} is read after `await Task.Run` - hoist it to the UI thread " +
-                "(cross-thread InvalidOperationException on the worker)");
-        }
-
-        // ...and nothing control-related may appear inside the lambda region.
+        // Этап 2: Verify no longer reads model/scale (VerifyAll checks
+        // every pinned model) — but nothing control-related may move into
+        // the lambda: DependencyObjects are owned by the UI thread.
         NoControlReadsInsideBackgroundWork(body, "Verify_Click");
     }
 

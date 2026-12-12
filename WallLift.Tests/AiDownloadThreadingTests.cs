@@ -60,7 +60,7 @@ public class AiDownloadThreadingTests
 
         // PERF-10 pre-check and PERF-13 download — two separate background hops.
         Assert.Equal(2, Regex.Matches(body, @"await Task\.Run\(").Count);
-        Assert.Contains("IsRealEsrganAvailable(deep: true)", body);
+        Assert.Contains("IsOnnxAvailable(deep: true)", body);
         Assert.Contains("DownloadMissingAsync(includeStyle, progress, downloadToken)", body);
     }
 

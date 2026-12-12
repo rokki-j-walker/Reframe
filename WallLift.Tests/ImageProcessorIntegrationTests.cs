@@ -105,14 +105,12 @@ public class ImageProcessorIntegrationTests
                 KeepOriginalIfNoResize = false,
                 UseThreads = false,
                 UseAi = true,
-                // Missing executable: RunAiUpscaleAsync must fail over to the
+                // Missing model file: RunAiUpscaleAsync must fall over to the
                 // standard resize instead of marking the file as an error (REL-11).
-                AiExePath = Path.Combine(root, "missing.exe"),
-                AiModel = "realesrgan-x4plus",
+                AiModel = "definitely-missing-model",
                 AiScale = 4,
                 AiGpuId = 0,
                 AiTileSize = 128,
-                AiThreadConfig = "1:1:1",
                 AiCooldownSeconds = 0,
                 AutoStyleAnalysis = false,
             };
@@ -162,7 +160,6 @@ public class ImageProcessorIntegrationTests
                 KeepOriginalIfNoResize = false,
                 UseThreads = false,
                 UseAi = true,
-                AiExePath = Path.Combine(root, "missing.exe"),
                 AiScale = 4,
                 AiCooldownSeconds = 0,
                 AutoStyleAnalysis = false,

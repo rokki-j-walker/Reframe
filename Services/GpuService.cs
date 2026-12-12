@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Management;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
 namespace WallLift.Services;
@@ -74,23 +75,18 @@ public static class GpuService
 
     /// <summary>
     /// AI-05: <see cref="GpuOption.Index"/> is what ImageProcessor passes to
-    /// Real-ESRGAN as <c>-g</c>. The tool numbers its devices in *Vulkan*
-    /// enumeration order; without a Vulkan runtime we cannot query that
-    /// order, so the index follows the system (WMI/PnP) enumeration order —
-    /// the closest available proxy — and is never renumbered by our
-    /// display sorting below. A driver that still enumerates differently is
-    /// caught at runtime: the tool rejects the index and
-    /// <c>ImageProcessor.BuildAiAttempts</c> retries the other candidates
-    /// (self-healing).
-    /// NOTE: <c>Win32_VideoController.AdapterRAM</c> is uint32 and truncates
-    /// values above 4 GB — RAM is a display hint only, never an identity.
+    /// the ONNX session as the DirectML <c>device_id</c>. DirectML numbers
+    /// devices in <b>DXGI</b> order (hardware adapters only, WARP skipped),
+    /// so the enumeration IS DXGI — the exact index, no proxy and no
+    /// self-healing retries left. <c>DedicatedVideoMemory</c> is a display
+    /// hint only, never an identity.
     /// </summary>
     /// <remarks>
-    /// PERF-15: the WMI query runs on a background task, never under
+    /// PERF-15: the DXGI query runs on a background task, never under
     /// <see cref="CacheLock"/>. A caller that arrives while the query is in
     /// flight waits at most <see cref="EnumerationTimeout"/> and otherwise
     /// gets the fallback list — opening the AI settings can no longer hang
-    /// the UI thread on a stuck WMI request.
+    /// the UI thread on a stuck enumeration.
     /// </remarks>
     public static IReadOnlyList<GpuOption> GetOptions()
     {
@@ -157,7 +153,7 @@ public static class GpuService
         return fallback;
     }
 
-    /// <summary>The blocking WMI/fixture work — never called under the lock.</summary>
+    /// <summary>The blocking DXGI/fixture work — never called under the lock.</summary>
     private static List<GpuOption> Enumerate()
     {
         var names = new List<(string Name, long Ram)>();
@@ -165,8 +161,8 @@ public static class GpuService
         {
             if (EnumerationOverride is { } fixture)
             {
-                // TST-07: same filtering rules as the WMI path, minus the
-                // ManagementObject plumbing.
+                // TST-07: same filtering rules as the DXGI path, minus the
+                // COM interop.
                 foreach (var (rawName, ram) in fixture())
                 {
                     var name = rawName?.Trim();
@@ -178,28 +174,11 @@ public static class GpuService
             }
             else
             {
-                using var searcher = new ManagementObjectSearcher(
-                    "SELECT Name, AdapterRAM FROM Win32_VideoController");
-                foreach (var item in searcher.Get())
+                // Этап 2: DXGI order == DirectML device_id (see AI-05). WARP
+                // (software) adapters are skipped — DirectML never runs on
+                // them and ORT's DML provider skips them too.
+                foreach (var (name, ram) in EnumerateDxgi())
                 {
-                    var name = item["Name"]?.ToString()?.Trim();
-                    if (string.IsNullOrWhiteSpace(name) ||
-                        names.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)))
-                        continue;
-
-                    long ram = 0;
-                    try
-                    {
-                        var raw = item["AdapterRAM"];
-                        if (raw is not null && long.TryParse(raw.ToString(), out var parsed)) ram = parsed;
-                    }
-                    catch (Exception ex)
-                    {
-                        // AdapterRAM is a display hint only (see AI-05): a
-                        // broken value must not fail the whole enumeration.
-                        LogService.Warning($"Cannot read AdapterRAM for '{name}': {ex.Message}");
-                    }
-
                     names.Add((name, ram));
                 }
             }
@@ -210,6 +189,105 @@ public static class GpuService
         }
 
         return BuildOptions(names);
+    }
+
+    /// <summary>
+    /// Hardware adapters in DXGI factory order via <c>EnumAdapters1</c>.
+    /// This is the numbering DirectML's <c>device_id</c> uses, so the index
+    /// the panel stores is exactly what the ONNX session receives. WARP
+    /// (software) adapters are skipped — DirectML never runs on them.
+    /// </summary>
+    private static List<(string Name, long Ram)> EnumerateDxgi()
+    {
+        var result = new List<(string, long)>();
+        var riid = typeof(Dxgi.IIDXGIFactory1).GUID;
+        if (Dxgi.CreateDXGIFactory1(ref riid, out var factoryPtr) != 0 || factoryPtr == IntPtr.Zero)
+            throw new InvalidOperationException("CreateDXGIFactory1 failed");
+
+        var factory = (Dxgi.IIDXGIFactory1)Marshal.GetObjectForIUnknown(factoryPtr);
+        Marshal.Release(factoryPtr);
+        try
+        {
+            for (uint i = 0; ; i++)
+            {
+                if (factory.EnumAdapters1(i, out var adapter) != 0 || adapter is null)
+                    break; // DXGI_ERROR_NOT_FOUND: end of the list
+                try
+                {
+                    if (adapter.GetDesc1(out var desc) != 0)
+                        continue;
+                    if ((desc.Flags & Dxgi.DXGI_ADAPTER_FLAG_SOFTWARE) != 0)
+                        continue; // WARP: never a DirectML target
+
+                    var name = (desc.Description ?? "").TrimEnd('\0').Trim();
+                    if (string.IsNullOrWhiteSpace(name)) name = $"GPU {result.Count}";
+                    result.Add((name, (long)desc.DedicatedVideoMemory));
+                }
+                finally
+                {
+                    Marshal.ReleaseComObject(adapter);
+                }
+            }
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(factory);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Minimal DXGI COM surface. NOTE: <c>InterfaceIsIUnknown</c> reserves
+    /// the three IUnknown slots implicitly — declaring QI/AddRef/Release as
+    /// managed methods shifts the whole vtable by three (found the hard way:
+    /// every call then landed on the wrong slot). The unused methods are
+    /// parameterless placeholders kept purely for their slot positions.
+    /// </summary>
+    private static class Dxgi
+    {
+        internal const uint DXGI_ADAPTER_FLAG_SOFTWARE = 2;
+
+        [DllImport("dxgi.dll")]
+        internal static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        internal struct DXGI_ADAPTER_DESC1
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+            public string Description;
+            public uint VendorId;
+            public uint DeviceId;
+            public uint SubSysId;
+            public uint Revision;
+            public nuint DedicatedVideoMemory;
+            public nuint DedicatedSystemMemory;
+            public nuint SharedSystemMemory;
+            public uint LuidLowPart;
+            public int LuidHighPart;
+            public uint Flags;
+        }
+
+        [ComImport, Guid("770aae78-f26f-4dba-a829-253c83d1b387"),
+         InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IIDXGIFactory1
+        {
+            void SetPrivateData(); void SetPrivateDataInterface(); void GetPrivateData(); void GetParent();
+            void EnumAdapters(); void MakeWindowAssociation(); void GetWindowAssociation(); void CreateSwapChain();
+            void CreateSoftwareAdapter();
+            [PreserveSig] int EnumAdapters1(uint index,
+                [MarshalAs(UnmanagedType.Interface)] out IDXGIAdapter1 adapter);
+            [PreserveSig] int IsCurrent();
+        }
+
+        [ComImport, Guid("29038f61-3839-4626-91fd-086879011a05"),
+         InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IDXGIAdapter1
+        {
+            void SetPrivateData(); void SetPrivateDataInterface(); void GetPrivateData(); void GetParent();
+            void EnumOutputs(); void GetDesc(); void CheckInterfaceSupport();
+            [PreserveSig] int GetDesc1(out DXGI_ADAPTER_DESC1 desc);
+        }
     }
 
     private static List<GpuOption> BuildOptions(List<(string Name, long Ram)> names)

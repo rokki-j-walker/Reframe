@@ -102,9 +102,9 @@ public class ClipRepairTests : IDisposable
         {
             File.WriteAllText(path, new string('x', 4186));
 
-            var state = AiAssetsService.PrepareClipFile(path, FileName);
+            var state = AiAssetsService.PreparePinnedFile(path, FileName, "assets.error.clip_incomplete");
 
-            Assert.Equal(AiAssetsService.ClipFileState.Removed, state);
+            Assert.Equal(AiAssetsService.PinnedFileState.Removed, state);
             Assert.False(File.Exists(path), "corrupt file must be gone so a fresh copy can be fetched");
         }
         finally
@@ -121,9 +121,9 @@ public class ClipRepairTests : IDisposable
         {
             File.WriteAllText(path, "some data");
 
-            var state = AiAssetsService.PrepareClipFile(path, "not-a-clipped-file.bin");
+            var state = AiAssetsService.PreparePinnedFile(path, "not-a-clipped-file.bin", "assets.error.clip_incomplete");
 
-            Assert.Equal(AiAssetsService.ClipFileState.Unknown, state);
+            Assert.Equal(AiAssetsService.PinnedFileState.Unknown, state);
             Assert.True(File.Exists(path), "files without a pinned hash must never be deleted");
         }
         finally
@@ -137,8 +137,8 @@ public class ClipRepairTests : IDisposable
     {
         var path = Path.Combine(ClipDir, "definitely-not-here.json");
         TryDelete(path);
-        Assert.Equal(AiAssetsService.ClipFileState.Missing,
-            AiAssetsService.PrepareClipFile(path, "definitely-not-here.json"));
+        Assert.Equal(AiAssetsService.PinnedFileState.Missing,
+            AiAssetsService.PreparePinnedFile(path, "definitely-not-here.json", "assets.error.clip_incomplete"));
     }
 
     private static void TryDelete(string path)

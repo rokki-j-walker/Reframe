@@ -9,12 +9,13 @@ namespace WallLift.Services;
 /// Pinned SHA256 checksums for every downloaded AI asset (SEC-01).
 ///
 /// Sources:
-/// - Real-ESRGAN archives: hashed from the official release assets
-///   (GitHub reports no digest for these older uploads).
 /// - CLIP: HuggingFace LFS oid (= sha256) of the quantized ONNX model
 ///   from Xenova/clip-vit-base-patch32 (onnx/model_quantized.onnx).
+/// - Upscaler models (Этап 2): sha256 of the official Real-ESRGAN weights
+///   exported to ONNX, as served from the pinned URLs in AiAssetsService
+///   (thisismert/real-esrgan-onnx, tidus2102/Real-ESRGAN).
 ///
-/// Verification is fail-closed: a mismatch aborts the download/extract flow
+/// Verification is fail-closed: a mismatch aborts the download flow
 /// and is reported to the user and the log.
 /// </summary>
 public static class AssetIntegrity
@@ -23,48 +24,19 @@ public static class AssetIntegrity
     public static readonly IReadOnlyDictionary<string, string> Pinned =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            // github.com/xinntao/Real-ESRGAN-ncnn-vulkan/releases/tag/v0.2.0
-            [AiAssetsService.RuntimeAsset] =
-                "1bbbdb12d470af80b035c773682e144c6c2f6ece9210832a289af0a48ce3fa9a",
-
-            // github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0
-            [AiAssetsService.ModelsAsset] =
-                "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d",
-
-
             // huggingface.co/Xenova/clip-vit-base-patch32 (onnx/model_quantized.onnx)
             ["model_quantized.onnx"] =
                 "0898a3facfdb27f0a041e57649b4989cfd094e4a0040d6ae75ed69917dfc7328",
 
-            // Files extracted from the pinned archives above (SEC-04): a
-            // tampered exe/model after extraction must be caught as well.
-            // realesrgan-ncnn-vulkan-v0.2.0-windows.zip
-            ["realesrgan-ncnn-vulkan.exe"] =
-                "07e49f7cbb4ede01ae4dd4c399d3a7e5846e3d2085c3128eff881e55cb7b1a0c",
-            // realesrgan-ncnn-vulkan-20220424-windows.zip
-            ["realesrgan-x4plus.bin"] =
-                "713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf",
-            ["realesrgan-x4plus.param"] =
-                "35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86",
-            ["realesrgan-x4plus-anime.bin"] =
-                "fe01c269cfd10cdef8e018ab66ebe750cf79c7af4d1f9c16c737e1295229bacc",
-            ["realesrgan-x4plus-anime.param"] =
-                "2b8fb6e0ae4d2d85704ca08c119a2f5ea40add4f2ecd512eb7f4cd44b6127ed4",
-            ["realesr-animevideov3-x2.bin"] =
-                "548a36f9c3f4ab8da56cd3b13badf23968bee207b396dad14d04b830e5f2ab2d",
-            ["realesr-animevideov3-x2.param"] =
-                "b88ff4f00ebf019a7fdac17fdd45a7fd3665d37509efc5baf2e4da2e24420a04",
-            ["realesr-animevideov3-x3.bin"] =
-                "548a36f9c3f4ab8da56cd3b13badf23968bee207b396dad14d04b830e5f2ab2d",
-            ["realesr-animevideov3-x3.param"] =
-                "d1a5755008791d09b57e3425fc9dd0bd26b00fdf79c606210bc0e693f8230881",
-            ["realesr-animevideov3-x4.bin"] =
-                "548a36f9c3f4ab8da56cd3b13badf23968bee207b396dad14d04b830e5f2ab2d",
-            ["realesr-animevideov3-x4.param"] =
-                "850a248e7c14c27e5bd8cf7265113a9441036a7db63963bb8aa5169d788a435e",
-            // WallLift-style-analyzer-0.1.4-windows-x64.zip
-            ["walllift-style-analyzer.exe"] =
-                "21307a7b2273b8dcd2359da4a858996e15ec4bf559b16d72c6cc252b735c1ba0",
+            // The in-process upscaler's models (Этап 2): official weights
+            // exported to ONNX — fp32, dynamic HxW, same bytes the golden
+            // test compares against the ncnn reference.
+            ["realesrgan-x4plus.onnx"] =
+                "bf63beab74f7be18123d07f47e686367ff44d4b937fb0555d561fce10f1c468d",
+            ["realesrgan-x4plus-anime.onnx"] =
+                "eaccc72bee5ac97e5eaaf9c29323427d641b6d5774f965e3e23185ce6f6637ee",
+            ["realesr-animevideov3.onnx"] =
+                "00ece3ac21c43ee31459216b5174b2cea0c5325044c5142aeb840f4890e175ff",
         };
 
     public static string? ExpectedFor(string fileName)

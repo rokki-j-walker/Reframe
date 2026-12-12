@@ -28,10 +28,8 @@
 | `ai_model` | string | realesrgan-x4plus | Модель |
 | `auto_style_analysis` | bool | false | CLIP-анализ |
 | `ai_scale` | int | 4 | 2–4 |
-| `ai_gpu_id` | int | 0 | Индекс Vulkan GPU |
+| `ai_gpu_id` | int | 0 | Индекс GPU (DXGI = device_id DirectML) |
 | `ai_tile_size` | int | 128 | Тайл |
-| `ai_thread_config` | string | 1:1:1 | load:proc:save |
 | `ai_cooldown_seconds` | double | 0.5 | Пауза |
-| `ai_exe_path` | string | "" | Real-ESRGAN exe |
 
 Старые Python-ключи (	heme_mode, 	heme_id, color_theme, size_preset) при сохранении просто игнорируются и остаются в файле — миграция для них больше не выполняется (2026-12-09).

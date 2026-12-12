@@ -73,16 +73,6 @@ public class LocalizationHardeningTests
         }
     }
 
-    [Fact]
-    public void ExeFilterCategoryIsLocalized()
-    {
-        var code = File.ReadAllText(Path.Combine(ProjectRoot, "Views", "AiSettingsPanel.xaml.cs"));
-
-        Assert.Contains("settings.dialog.exe_files", code);
-        // The old English category baked into the Filter string.
-        Assert.DoesNotContain("|EXE|*.exe", code);
-    }
-
     // ---- LOC-13 ----
 
     [Fact]

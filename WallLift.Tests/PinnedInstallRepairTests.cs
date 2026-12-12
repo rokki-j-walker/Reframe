@@ -7,8 +7,9 @@ namespace WallLift.Tests;
 
 /// <summary>
 /// SEC-07: an explicit Download must repair size-valid but corrupted pinned
-/// files (exe/models/style analyzer) instead of reporting them as present.
-/// Runs in an APPDATA sandbox so the real installation is never touched.
+/// ONNX models instead of reporting them as present (Этап 2: the upscaler
+/// models replaced the exe + ncnn archives). Runs in an APPDATA sandbox so
+/// the real installation is never touched.
 /// </summary>
 [Collection(SandboxCollection.Name)]
 public class PinnedInstallRepairTests : IDisposable
@@ -32,43 +33,46 @@ public class PinnedInstallRepairTests : IDisposable
     }
 
     [Fact]
-    public void CorruptSizeValidExeIsDropped()
+    public void CorruptModelFileIsDropped()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(AiAssetsService.RealEsrganExe)!);
+        var path = RealEsrganUpscaler.ModelPathFor("realesrgan-x4plus");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         // Right name, right presence — but the content does not match the pin.
-        File.WriteAllText(AiAssetsService.RealEsrganExe, "corrupt but plausibly sized binary");
+        File.WriteAllText(path, "corrupt but present model file");
 
-        Assert.False(AiAssetsService.IsRealEsrganAvailable(deep: false),
-            "a corrupt exe must not be reported as available");
+        Assert.False(AiAssetsService.IsOnnxAvailable(deep: false),
+            "a corrupt model must not be reported as available");
 
-        var removed = AiAssetsService.PreparePinnedInstall(includeStyleAnalysis: true, out var realRemoved);
+        var removed = AiAssetsService.PreparePinnedInstall(out var realRemoved);
         Assert.Equal(1, removed);
         Assert.Equal(1, realRemoved);
-        Assert.False(File.Exists(AiAssetsService.RealEsrganExe));
+        Assert.False(File.Exists(path));
     }
 
     [Fact]
-    public void CorruptModelFilesAreDropped()
+    public void AllCorruptModelFilesAreDropped()
     {
-        var models = Path.Combine(Path.GetDirectoryName(AiAssetsService.RealEsrganExe)!, "models");
-        Directory.CreateDirectory(models);
-        foreach (var name in AiAssetsService.RequiredModelFilesFor("realesrgan-x4plus"))
-            File.WriteAllText(Path.Combine(models, name), "not the pinned model");
+        foreach (var (name, _, _) in AiAssetsService.OnnxFiles)
+        {
+            var path = Path.Combine(AiAssetsService.OnnxModelDir, name);
+            Directory.CreateDirectory(AiAssetsService.OnnxModelDir);
+            File.WriteAllText(path, "not the pinned model");
+        }
 
-        var removed = AiAssetsService.PreparePinnedInstall(includeStyleAnalysis: true, out var realRemoved);
-        Assert.Equal(2, removed);
-        Assert.Equal(2, realRemoved);
-        Assert.Empty(Directory.GetFiles(models));
+        var removed = AiAssetsService.PreparePinnedInstall(out var realRemoved);
+        Assert.Equal(AiAssetsService.OnnxFiles.Length, removed);
+        Assert.Equal(AiAssetsService.OnnxFiles.Length, realRemoved);
+        Assert.Empty(Directory.GetFiles(AiAssetsService.OnnxModelDir));
     }
 
     [Fact]
     public void UnpinnedFilesAreNeverTouched()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(AiAssetsService.RealEsrganExe)!);
-        var custom = Path.Combine(Path.GetDirectoryName(AiAssetsService.RealEsrganExe)!, "my-custom-tool.dll");
+        Directory.CreateDirectory(AiAssetsService.OnnxModelDir);
+        var custom = Path.Combine(AiAssetsService.OnnxModelDir, "my-custom-model.onnx");
         File.WriteAllText(custom, "user data");
 
-        Assert.Equal(0, AiAssetsService.PreparePinnedInstall(includeStyleAnalysis: true, out _));
+        Assert.Equal(0, AiAssetsService.PreparePinnedInstall(out _));
         Assert.True(File.Exists(custom));
     }
 
@@ -77,11 +81,7 @@ public class PinnedInstallRepairTests : IDisposable
     {
         // No installation at all: nothing to remove, and the shallow check
         // still reports "missing" so Download proceeds.
-        Assert.Equal(0, AiAssetsService.PreparePinnedInstall(includeStyleAnalysis: true, out _));
-        Assert.False(AiAssetsService.IsRealEsrganAvailable());
+        Assert.Equal(0, AiAssetsService.PreparePinnedInstall(out _));
+        Assert.False(AiAssetsService.IsOnnxAvailable());
     }
-
-    // ---- SEC-08: scope -------------------------------------------------
-
-    
 }

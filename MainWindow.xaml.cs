@@ -606,9 +606,7 @@ public partial class MainWindow : Window
         _settings.AiScale = source.AiScale;
         _settings.AiGpuId = source.AiGpuId;
         _settings.AiTileSize = source.AiTileSize;
-        _settings.AiThreadConfig = source.AiThreadConfig;
         _settings.AiCooldownSeconds = source.AiCooldownSeconds;
-        _settings.AiExePath = source.AiExePath;
         _settings.AutoStyleAnalysis = source.AutoStyleAnalysis;
     }
 
@@ -973,19 +971,13 @@ public partial class MainWindow : Window
         // AI preflight.
         if (settings.UseAi)
         {
-            if (string.IsNullOrWhiteSpace(settings.AiExePath) && File.Exists(AiAssetsService.RealEsrganExe))
-                settings.AiExePath = AiAssetsService.RealEsrganExe;
-
-            var exeOk = !string.IsNullOrWhiteSpace(settings.AiExePath) && File.Exists(settings.AiExePath);
-            // AI-01: verify the model that is actually selected, not only the
-            // default one, so a missing anime/video model fails before start.
-            var modelsOk = exeOk && AiAssetsService.HasModelsFor(
-                settings.AiExePath, settings.AiModel, settings.AiScale);
-            if (!exeOk || !modelsOk)
+            // AI-01: verify the model that is actually selected, so a
+            // missing model fails before start instead of per-file. Every
+            // model is one pinned ONNX file — no external exe (Этап 2).
+            if (!RealEsrganUpscaler.ModelExists(settings.AiModel))
             {
                 var reason = LocalizationService.T(
-                    exeOk ? "settings.dialog.ai_model_missing" : "settings.dialog.ai_missing",
-                    ("model", settings.AiModel));
+                    "settings.dialog.ai_model_missing", ("model", settings.AiModel));
                 var answer = AppDialog.Show(this, reason,
                     LocalizationService.T("common.error"), MessageBoxButton.YesNo, MessageBoxImage.Warning);
                 if (answer == MessageBoxResult.Yes)

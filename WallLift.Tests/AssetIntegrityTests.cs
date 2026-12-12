@@ -23,23 +23,29 @@ public class AssetIntegrityTests
     public void RequiredAssetsArePinned()
     {
         // Every asset the app can download must have a pin (fail closed).
-        Assert.True(AssetIntegrity.Pinned.ContainsKey(AiAssetsService.RuntimeAsset));
-        Assert.True(AssetIntegrity.Pinned.ContainsKey(AiAssetsService.ModelsAsset));
+        foreach (var (name, _, _) in AiAssetsService.OnnxFiles)
+            Assert.True(AssetIntegrity.Pinned.ContainsKey(name), "missing pin for " + name);
 
         foreach (var (name, _) in ClipFiles())
             Assert.True(AssetIntegrity.Pinned.ContainsKey(name), "missing pin for " + name);
     }
 
     [Fact]
-    public void PinnedRuntimeHashMatchesKnownGoodValue()
+    public void PinnedModelHashesMatchKnownGoodValues()
     {
-        // Regression guard: the pin itself must not drift silently.
+        // Regression guard: the pins themselves must not drift silently.
         Assert.Equal(
-            "1bbbdb12d470af80b035c773682e144c6c2f6ece9210832a289af0a48ce3fa9a",
-            AssetIntegrity.ExpectedFor(AiAssetsService.RuntimeAsset));
+            "bf63beab74f7be18123d07f47e686367ff44d4b937fb0555d561fce10f1c468d",
+            AssetIntegrity.ExpectedFor("realesrgan-x4plus.onnx"));
         Assert.Equal(
-            "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d",
-            AssetIntegrity.ExpectedFor(AiAssetsService.ModelsAsset));
+            "eaccc72bee5ac97e5eaaf9c29323427d641b6d5774f965e3e23185ce6f6637ee",
+            AssetIntegrity.ExpectedFor("realesrgan-x4plus-anime.onnx"));
+        Assert.Equal(
+            "00ece3ac21c43ee31459216b5174b2cea0c5325044c5142aeb840f4890e175ff",
+            AssetIntegrity.ExpectedFor("realesr-animevideov3.onnx"));
+        Assert.Equal(
+            "0898a3facfdb27f0a041e57649b4989cfd094e4a0040d6ae75ed69917dfc7328",
+            AssetIntegrity.ExpectedFor("model_quantized.onnx"));
     }
 
     [Fact]

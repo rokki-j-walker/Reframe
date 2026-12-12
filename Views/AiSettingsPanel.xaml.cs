@@ -50,7 +50,7 @@ public partial class AiSettingsPanel : UserControl
 
     private void OnLanguageChanged()
     {
-        if (_closed || AssetStatusText is null || ExePathBox is null) return;
+        if (_closed || AssetStatusText is null) return;
 
         // The validation line holds an already-translated sentence with no
         // stored key — drop it rather than keep it in the old language.
@@ -147,20 +147,11 @@ public partial class AiSettingsPanel : UserControl
         TileCombo.ItemsSource = tiles;
         TileCombo.SelectedItem = tile;
 
-        var threads = new[] { "1:1:1", "1:2:1", "1:2:2", "2:2:2", "2:3:2" }.ToList();
-        if (!threads.Contains(_draft.AiThreadConfig)) threads.Add(_draft.AiThreadConfig);
-        ThreadCombo.ItemsSource = threads;
-        ThreadCombo.SelectedItem = _draft.AiThreadConfig;
-
         var cooldowns = new[] { "0", "0.2", "0.5", "1", "2", "3", "5" }.ToList();
         var cooldown = _draft.AiCooldownSeconds.ToString(CultureInfo.InvariantCulture);
         if (!cooldowns.Contains(cooldown)) cooldowns.Add(cooldown);
         CooldownCombo.ItemsSource = cooldowns;
         CooldownCombo.SelectedItem = cooldown;
-
-        ExePathBox.Text = string.IsNullOrWhiteSpace(_draft.AiExePath)
-            ? (File.Exists(AiAssetsService.RealEsrganExe) ? AiAssetsService.RealEsrganExe : "")
-            : _draft.AiExePath;
 
         DownloadPanel.Visibility = Visibility.Collapsed;
         ValidationText.Text = "";
@@ -172,55 +163,25 @@ public partial class AiSettingsPanel : UserControl
 
     private void RefreshAssetStatus()
     {
-        var exe = ExePathBox.Text.Trim();
-        var exeOk = !string.IsNullOrWhiteSpace(exe) && File.Exists(exe);
-        // AI-01: status must reflect the model/scale chosen in this panel.
+        // AI-01: status must reflect the model chosen in this panel —
+        // every model is one pinned ONNX file (Этап 2, no external exe).
         var model = ModelCombo.SelectedItem?.ToString();
-        var scale = int.TryParse(ScaleCombo.SelectedItem?.ToString(), out var s) ? s : 4;
-        var modelsOk = exeOk && AiAssetsService.HasModelsFor(exe, model, scale);
+        var modelsOk = AiAssetsService.IsOnnxAvailable() && RealEsrganUpscaler.ModelExists(model);
         var clipOk = AiAssetsService.IsClipModelAvailable();
 
         AssetStatusText.Text = string.Join(Environment.NewLine, new[]
         {
-            LocalizationService.T(exeOk && modelsOk ? "ai.status.realesrgan_ok" : "ai.status.realesrgan_missing"),
+            LocalizationService.T(modelsOk ? "ai.status.realesrgan_ok" : "ai.status.realesrgan_missing"),
             LocalizationService.T(clipOk ? "ai.status.clip_ok" : "ai.status.clip_missing"),
         });
     }
 
-    private void BrowseExe_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = LocalizationService.T("settings.dialog.choose_exe"),
-            // LOC-12: the second category is user-facing and must follow the
-            // language pack ("Файлы EXE" in ru); "Real-ESRGAN" is a product
-            // name and stays as is.
-            Filter = "Real-ESRGAN|realesrgan-ncnn-vulkan.exe|" +
-                    LocalizationService.T("settings.dialog.exe_files") + "|*.exe",
-            CheckFileExists = true,
-        };
-        var owner = OwnerWindow;
-        var result = owner is null ? dialog.ShowDialog() : dialog.ShowDialog(owner);
-        if (result == true)
-        {
-            ExePathBox.Text = dialog.FileName;
-            RefreshAssetStatus();
-        }
-    }
-
     private async void Verify_Click(object sender, RoutedEventArgs e)
     {
-        // PERF-06: hashing ~1 GB on the UI thread froze the panel; run it in
-        // the background with progress and a cancel button.
+        // PERF-06: hashing hundreds of MB on the UI thread froze the panel;
+        // run it in the background with progress and a cancel button.
         if (_verifyCts is not null) return;
 
-        var exe = ExePathBox.Text.Trim();
-        // UI-affinity: the combos are DependencyObjects - read them HERE,
-        // on the UI thread. Inside the Task.Run lambda this threw
-        // InvalidOperationException ("a different thread owns this object")
-        // on the worker before VerifyAll even started (live repro 2026-12-08).
-        var model = ModelCombo.SelectedItem?.ToString();
-        var scale = int.TryParse(ScaleCombo.SelectedItem?.ToString(), out var sc) ? sc : 4;
         _verifyCts = new CancellationTokenSource();
         var token = _verifyCts.Token;
         SetBusy(true);
@@ -239,7 +200,7 @@ public partial class AiSettingsPanel : UserControl
             });
 
             var report = await Task.Run(
-                () => AiAssetsService.VerifyAll(exe, deep: true, progress, token, model, scale),
+                () => AiAssetsService.VerifyAll(deep: true, progress, token),
                 token);
             if (_closed) return;
 
@@ -300,25 +261,26 @@ public partial class AiSettingsPanel : UserControl
 
         try
         {
-            var (needReal, needStyle) = await Task.Run(() =>
+            var (needOnnx, needStyle) = await Task.Run(() =>
             {
-                var real = !AiAssetsService.IsRealEsrganAvailable(deep: true);
+                var onnx = !AiAssetsService.IsOnnxAvailable(deep: true);
                 // SEC-06: a download re-hashes CLIP so a corrupt-but-full
                 // file is repaired rather than skipped (the style analyzer
                 // is built into the app now - nothing external to fetch).
                 var style = includeStyle &&
                             !AiAssetsService.IsClipModelAvailable(deep: true);
-                return (real, style);
+                return (onnx, style);
             });
             if (_closed) return;
 
-            if (!needReal && !needStyle)
+            if (!needOnnx && !needStyle)
             {
                 ShowInfo("ai.nothing_to_download");
                 return;
             }
 
-            var size = (needReal ? 120_000_000L : 0) + (needStyle ? 200_000_000L + AiAssetsService.ClipDownloadSize : 0);
+            var size = (needOnnx ? AiAssetsService.OnnxDownloadSize : 0) +
+                       (needStyle ? AiAssetsService.ClipDownloadSize : 0);
             var text = LocalizationService.T("ai.download_confirm", ("size", SizeFormatter.Format(size)));
             var title = LocalizationService.T("assets.ai_components.title");
             var answer = AppDialog.Show(OwnerWindow, text, title, MessageBoxButton.YesNo,
@@ -345,7 +307,6 @@ public partial class AiSettingsPanel : UserControl
             var repaired = await Task.Run(() =>
                 AiAssetsService.DownloadMissingAsync(includeStyle, progress, downloadToken));
             if (_closed) return;
-            ExePathBox.Text = AiAssetsService.RealEsrganExe;
             RefreshAssetStatus();
             if (repaired > 0)
             {
@@ -404,10 +365,8 @@ public partial class AiSettingsPanel : UserControl
         ModelCombo.IsEnabled = !busy;
         ScaleCombo.IsEnabled = !busy;
         AutoStyleCheck.IsEnabled = !busy;
-        ExePathBox.IsEnabled = !busy;
         GpuCombo.IsEnabled = !busy;
         TileCombo.IsEnabled = !busy;
-        ThreadCombo.IsEnabled = !busy;
         CooldownCombo.IsEnabled = !busy;
     }
 
@@ -424,10 +383,8 @@ public partial class AiSettingsPanel : UserControl
         target.AutoStyleAnalysis = AutoStyleCheck.IsChecked == true;
         if (GpuCombo.SelectedItem is GpuOption gpu) target.AiGpuId = gpu.Index;
         if (int.TryParse(TileCombo.SelectedItem?.ToString(), out var tile)) target.AiTileSize = tile;
-        target.AiThreadConfig = ThreadCombo.SelectedItem?.ToString() ?? target.AiThreadConfig;
         if (double.TryParse(CooldownCombo.SelectedItem?.ToString(), NumberStyles.Float,
                 CultureInfo.InvariantCulture, out var cooldown)) target.AiCooldownSeconds = cooldown;
-        target.AiExePath = ExePathBox.Text.Trim();
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e)

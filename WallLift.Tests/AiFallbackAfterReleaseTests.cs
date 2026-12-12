@@ -1,7 +1,5 @@
 using System;
-using System.Diagnostics;
 using System.IO;
-using System.Text;
 using System.Threading.Tasks;
 using SkiaSharp;
 using WallLift.Models;
@@ -37,7 +35,7 @@ public class AiFallbackAfterReleaseTests
     }
 
     [Fact]
-    public async Task CorruptAiOutput_FallsBackToStandardResize()
+    public async Task BrokenModelFile_FallsBackToStandardResize()
     {
         var root = CreateTempDir();
         try
@@ -47,10 +45,14 @@ public class AiFallbackAfterReleaseTests
             var input = Path.Combine(source, "image.png");
             WritePng(input, 64, 48);
 
-            // A stand-in AI process that exits 0 and writes a PNG whose
-            // header reads fine but whose payload is corrupt — exactly the
-            // case that releases the source and then fails to decode.
-            var stubExe = BuildCorruptAiStub(root);
+            // A stand-in "model" that is not a model at all: session
+            // creation fails and the AI run must fall back to the standard
+            // resize instead of losing the file (AI-04). The name is not
+            // pinned, so the shared sandbox is never polluted for other
+            // tests.
+            var modelPath = RealEsrganUpscaler.ModelPathFor("broken-stand-in-model");
+            Directory.CreateDirectory(Path.GetDirectoryName(modelPath)!);
+            File.WriteAllText(modelPath, "not an onnx model");
 
             var settings = new AppSettings
             {
@@ -62,12 +64,10 @@ public class AiFallbackAfterReleaseTests
                 KeepOriginalIfNoResize = false,
                 UseThreads = false,
                 UseAi = true,
-                AiExePath = stubExe,
-                AiModel = "realesrgan-x4plus",
+                AiModel = "broken-stand-in-model",
                 AiScale = 4,
                 AiGpuId = 0,
                 AiTileSize = 128,
-                AiThreadConfig = "1:1:1",
                 AiCooldownSeconds = 0,
                 AutoStyleAnalysis = false,
             };
@@ -83,7 +83,7 @@ public class AiFallbackAfterReleaseTests
                        $"warningsList=[{string.Join(" | ", processor.Warnings)}]";
 
             // The file must survive: standard resize result, no errors and
-            // above all no ObjectDisposedException from the released source.
+            // above all no ObjectDisposedException from a released source.
             Assert.True(processor.Stats.ErrorCount == 0, diag);
             Assert.True(processor.Stats.ProcessedCount == 1, diag);
             Assert.True(fallbacks.Count == 1, diag);
@@ -108,138 +108,6 @@ public class AiFallbackAfterReleaseTests
             TryDelete(root);
         }
     }
-
-    /// <summary>Compiles a tiny helper that writes a corrupt PNG for -o and exits 0.</summary>
-    private static string BuildCorruptAiStub(string root)
-    {
-        var dir = Path.Combine(root, "ai-stub");
-        Directory.CreateDirectory(dir);
-
-        File.WriteAllText(Path.Combine(dir, "stub.csproj"), """
-            <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup>
-                <OutputType>Exe</OutputType>
-                <TargetFramework>net8.0</TargetFramework>
-                <AssemblyName>corrupt-ai-stub</AssemblyName>
-                <Nullable>disable</Nullable>
-                <ImplicitUsings>disable</ImplicitUsings>
-                <InvariantGlobalization>true</InvariantGlobalization>
-              </PropertyGroup>
-            </Project>
-            """);
-
-        File.WriteAllText(Path.Combine(dir, "Program.cs"), StubProgram);
-
-        var psi = new ProcessStartInfo("dotnet")
-        {
-            WorkingDirectory = dir,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        psi.ArgumentList.Add("build");
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add("Release");
-        psi.ArgumentList.Add("--nologo");
-        psi.ArgumentList.Add("-v");
-        psi.ArgumentList.Add("q");
-
-        using var process = Process.Start(psi) ?? throw new InvalidOperationException("dotnet build");
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(180_000))
-        {
-            try { process.Kill(entireProcessTree: true); } catch { }
-            throw new TimeoutException("dotnet build for the AI stub timed out");
-        }
-
-        var exe = Path.Combine(dir, "bin", "Release", "net8.0", "corrupt-ai-stub.exe");
-        if (process.ExitCode != 0 || !File.Exists(exe))
-            throw new InvalidOperationException(
-                $"AI stub build failed ({process.ExitCode}): {stdout.Result}\n{stderr.Result}");
-        return exe;
-    }
-
-    private const string StubProgram = """
-        using System;
-        using System.IO;
-        using System.IO.Compression;
-        using System.Text;
-
-        internal static class Program
-        {
-            private static int Main(string[] args)
-            {
-                string output = null;
-                for (var i = 0; i < args.Length - 1; i++)
-                    if (args[i] == "-o") output = args[i + 1];
-                if (output is null) return 2;
-
-                // Readable IHDR for 1024x768 but an IDAT that only carries a
-                // single scanline: the header parses, a full decode fails.
-                using (var stream = File.Create(output))
-                {
-                    stream.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
-                    stream.Write(Chunk("IHDR", BuildIhdr()));
-                    stream.Write(Chunk("IDAT", CompressScanline()));
-                    stream.Write(Chunk("IEND", Array.Empty<byte>()));
-                }
-                return 0;
-            }
-
-            private static byte[] CompressScanline()
-            {
-                using var output = new MemoryStream();
-                using (var deflate = new ZLibStream(output, CompressionLevel.Fastest, leaveOpen: true))
-                    deflate.Write(new byte[] { 0 }, 0, 1);
-                return output.ToArray();
-            }
-
-            private static byte[] BuildIhdr()
-            {
-                var data = new byte[13];
-                // Zero dimensions: the header parses (codec.Info reports 0x0)
-                // but no decoder can materialise the bitmap.
-                WriteBigEndian(data, 0, 0);
-                WriteBigEndian(data, 4, 0);
-                data[8] = 8;
-                data[9] = 6;
-                return data;
-            }
-
-            private static byte[] Chunk(string type, byte[] payload)
-            {
-                var buffer = new byte[12 + payload.Length];
-                WriteBigEndian(buffer, 0, payload.Length);
-                Encoding.ASCII.GetBytes(type).CopyTo(buffer, 4);
-                payload.CopyTo(buffer, 8);
-                var crc = Crc32(buffer.AsSpan(4, 4 + payload.Length));
-                WriteBigEndian(buffer, 8 + payload.Length, unchecked((int)crc));
-                return buffer;
-            }
-
-            private static void WriteBigEndian(byte[] buffer, int offset, int value)
-            {
-                var bytes = BitConverter.GetBytes(value);
-                Array.Reverse(bytes);
-                bytes.CopyTo(buffer, offset);
-            }
-
-            private static uint Crc32(ReadOnlySpan<byte> data)
-            {
-                var crc = 0xFFFFFFFFu;
-                foreach (var b in data)
-                {
-                    crc ^= b;
-                    for (var bit = 0; bit < 8; bit++)
-                        crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
-                }
-                return ~crc;
-            }
-        }
-        """;
-
     private static void WritePng(string path, int width, int height)
     {
         using var bitmap = new SKBitmap(new SKImageInfo(width, height));

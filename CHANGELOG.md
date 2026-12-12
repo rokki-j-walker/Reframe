@@ -12,7 +12,41 @@ All notable changes to WallLift are documented here.
 
 ## [Unreleased]
 
-Новых изменений после `0.1.6` пока нет.
+### Встроенный апскейлер (Этап 2: ONNX + DirectML)
+
+- **Апскейл выполняется внутри приложения**: внешняя программа
+  `realesrgan-ncnn-vulkan.exe`, её архивы, путь к exe, «потоки» `load:proc:save`
+  и SEC-16-гейт запуска удалены. Движок — ONNX Runtime: сессия по модели на
+  DirectML (устройство = `ai_gpu_id`, номер DXGI-адаптера), при недоступности —
+  CPU.
+- **Модели**: официальные веса Real-ESRGAN в ONNX (fp32, динамические H×W),
+  по одному файлу `<модель>.onnx` в `%APPDATA%\Reframe\ai\models\onnx`;
+  скачивание, проверка и ремонт по SHA256 — как у CLIP. Список моделей:
+  `realesrgan-x4plus` (фото), `realesrgan-x4plus-anime` (аниме),
+  `realesr-animevideov3` (лёгкая). `realesrnet-x4plus` **убран** — официальный
+  архив моделей никогда не содержал его файлы (проверено запуском).
+- **Тайлинг**: сетка по входу с отступом 10 px (ncnn `prepadding` /
+  официальный `tile_pad`), в выход пишется только валидная область, на краях
+  изображения — replicate-пад. Золотая сверка с ncnn-эталоном: **≈44 dB**
+  (один тайл и мозаика); тест `UpscaleGoldenTests` включается переменной
+  `WALLLIFT_UPSCALE_GOLDEN_DIR` (в CI без GPU не выполняется).
+- **Масштабы 2/3**: ×4-рендер с даунскейлом. Осознанно лучше старого
+  инструмента: у ncnn при `scale=2/3` с x4-моделями postproc резал
+  `prepadding*scale` вместо `prepadding*4` — выход был сдвинут на 5 входных
+  пикселей, а при тайлах терял половину полос (проверено по исходникам и
+  экспериментально).
+- **GPU-список** переведён с WMI на DXGI (`EnumAdapters1`): индекс в
+  `ai_gpu_id` теперь ровно `device_id` DirectML (WARP пропускается), VRAM не
+  обрезается на 4 ГБ. Настройки `ai_exe_path` и `ai_thread_config` больше не
+  читаются и не сохраняются.
+- **Панель ИИ**: убраны поле пути к exe и «потоки»; статус компонентов
+  показывает наличие ONNX-моделей. Локализация: −27 мёртвых ключей
+  (en/ru, паритет сохранён), `docs/ai-setup.md` и `docs/user-guide.md`
+  переписаны.
+- **Тесты**: удалены предметные области exe-эпохи (`AiLaunchGateTests`,
+  `AiProcessRegressionTests`, custom-path verify), добавлены
+  `RealEsrganUpscalerTests` (тайлинг) и `UpscaleGoldenTests` (золото против
+  ncnn).
 
 ## [0.1.6] - 2026-12-08
 

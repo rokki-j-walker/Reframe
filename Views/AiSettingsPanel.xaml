@@ -61,19 +61,6 @@
                     <CheckBox x:Name="AutoStyleCheck" Content="{loc:Loc settings.ai.auto_style}" Margin="0,0,0,8"
                               ToolTip="{loc:Loc settings.ai.auto_style_tooltip}" />
 
-                    <TextBlock Text="{loc:Loc settings.ai.exe_path}" Style="{StaticResource FieldLabel}" Margin="0,0,0,4" />
-                    <Grid Margin="0,0,0,10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox x:Name="ExePathBox" Style="{StaticResource AppTextBox}"
-                                 AutomationProperties.Name="{loc:Loc settings.ai.exe_path}"
-                                 ToolTip="{loc:Loc settings.ai.exe_path_tooltip}" />
-                        <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="32"
-                                Click="BrowseExe_Click" Margin="6,0,0,0" Content="{loc:Loc common.browse}" />
-                    </Grid>
-
                     <TextBlock Text="{loc:Loc settings.ai_limit.section}" Style="{StaticResource SectionTitle}" />
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -98,15 +85,10 @@
                                               AutomationProperties.Name="{loc:Loc settings.ai_limit.tile}"
                                               ToolTip="{loc:Loc settings.ai_limit.tile_tooltip}" />
 
-                        <TextBlock Grid.Row="2" Text="{loc:Loc settings.ai_limit.thread}"
+                        <TextBlock Grid.Row="2" Text="{loc:Loc settings.ai_limit.cooldown}"
                                    Style="{StaticResource FieldLabel}" Margin="0,0,0,4" />
-                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{loc:Loc settings.ai_limit.cooldown}"
-                                   Style="{StaticResource FieldLabel}" Margin="8,0,0,4" />
-                        <controls:AppComboBox x:Name="ThreadCombo" Grid.Row="3" Style="{StaticResource AppComboBox}"
-                                              Margin="0,0,4,0" AutomationProperties.Name="{loc:Loc settings.ai_limit.thread}"
-                                              ToolTip="{loc:Loc settings.ai_limit.thread_tooltip}" />
-                        <controls:AppComboBox x:Name="CooldownCombo" Grid.Row="3" Grid.Column="1"
-                                              Style="{StaticResource AppComboBox}" Margin="8,0,0,0"
+                        <controls:AppComboBox x:Name="CooldownCombo" Grid.Row="3"
+                                              Style="{StaticResource AppComboBox}" Margin="0,0,4,0"
                                               AutomationProperties.Name="{loc:Loc settings.ai_limit.cooldown}"
                                               ToolTip="{loc:Loc settings.ai_limit.cooldown_tooltip}" />
                     </Grid>

@@ -22,27 +22,13 @@ public readonly record struct AssetMessage(bool Ok, string Key, (string Key, obj
 
 public static class AiAssetsService
 {
-    public const string RuntimeVersion = "v0.2.0";
-    public const string ModelsVersion = "v0.2.5.0";
-
-    public const string RuntimeAsset = "realesrgan-ncnn-vulkan-v0.2.0-windows.zip";
-    public const string ModelsAsset = "realesrgan-ncnn-vulkan-20220424-windows.zip";
-
-    public const string RuntimeUrl =
-        "https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan/releases/download/v0.2.0/" + RuntimeAsset;
-    public const string ModelsUrl =
-        "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/" + ModelsAsset;
-
     public const string ClipRepo = "Xenova/clip-vit-base-patch32";
     public const string ClipFolderName = "clip-vit-base-patch32";
 
     private static readonly HttpClient Http = CreateHttpClient();
 
     public static string AiDir => Path.Combine(SettingsStorage.SettingsDir, "ai");
-    public static string ToolsDir => Path.Combine(AiDir, "tools");
     public static string ModelsDir => Path.Combine(AiDir, "models");
-    public static string RealEsrganDir => Path.Combine(ToolsDir, "realesrgan-ncnn-vulkan");
-    public static string RealEsrganExe => Path.Combine(RealEsrganDir, "realesrgan-ncnn-vulkan.exe");
     public static string ClipModelDir => Path.Combine(ModelsDir, ClipFolderName);
 
     // The in-process upscaler's models (Этап 2): one fp32 ONNX file per
@@ -58,21 +44,23 @@ public static class AiAssetsService
         ("model_quantized.onnx", 153_695_702),
     };
 
-    private static readonly string[] RequiredModelFiles =
+    // The in-process upscaler's models (Этап 2): the official Real-ESRGAN
+    // weights exported to ONNX (fp32, dynamic HxW), one file per dropdown
+    // key. Fixed URLs (the repo layout must not drift silently) and the
+    // exact byte size the pinned hash was taken from.
+    internal static readonly (string Name, long ExpectedSize, string Url)[] OnnxFiles =
     {
-        "realesr-animevideov3-x2.bin",
-        "realesr-animevideov3-x2.param",
-        "realesr-animevideov3-x3.bin",
-        "realesr-animevideov3-x3.param",
-        "realesr-animevideov3-x4.bin",
-        "realesr-animevideov3-x4.param",
-        "realesrgan-x4plus-anime.bin",
-        "realesrgan-x4plus-anime.param",
-        "realesrgan-x4plus.bin",
-        "realesrgan-x4plus.param",
+        ("realesrgan-x4plus.onnx", 67_051_640,
+            "https://huggingface.co/thisismert/real-esrgan-onnx/resolve/main/onnx/RealESRGAN_x4plus.onnx"),
+        ("realesrgan-x4plus-anime.onnx", 17_939_965,
+            "https://huggingface.co/thisismert/real-esrgan-onnx/resolve/main/onnx/RealESRGAN_x4plus_anime_6B.onnx"),
+        ("realesr-animevideov3.onnx", 2_495_473,
+            "https://huggingface.co/tidus2102/Real-ESRGAN/resolve/main/RealESR-AnimeVideo-v3_x4.onnx"),
     };
 
     public static long ClipDownloadSize => ClipFiles.Sum(x => x.ExpectedSize);
+
+    public static long OnnxDownloadSize => OnnxFiles.Sum(x => x.ExpectedSize);
 
     private static HttpClient CreateHttpClient()
     {
@@ -81,55 +69,9 @@ public static class AiAssetsService
         return client;
     }
 
-    /// <summary>
-    /// Files (inside <c>models/</c>) that a given AI model needs (AI-01).
-    /// <c>realesr-animevideov3</c> ships one binary per scale factor.
-    /// </summary>
-    public static string[] RequiredModelFilesFor(string? model, int scale = 4)
-    {
-        var name = string.IsNullOrWhiteSpace(model) ? "realesrgan-x4plus" : model.Trim();
-
-        if (name.Equals("realesr-animevideov3", StringComparison.OrdinalIgnoreCase))
-        {
-            var s = scale is >= 2 and <= 4 ? scale : 4;
-            return new[]
-            {
-                $"realesr-animevideov3-x{s}.bin",
-                $"realesr-animevideov3-x{s}.param",
-            };
-        }
-
-        // Unknown/custom models follow the plain <name>.bin/<name>.param rule.
-        return new[] { $"{name}.bin", $"{name}.param" };
-    }
-
-    /// <summary>
-    /// Preflight: does the tool at <paramref name="exePath"/> have the files
-    /// for the model the user actually selected? With <paramref name="model"/>
-    /// omitted the historical default-model check is performed.
-    /// </summary>
-    public static bool HasModelsFor(string? exePath, string? model = null, int scale = 4)
-    {
-        if (string.IsNullOrWhiteSpace(exePath)) return false;
-        var dir = Path.GetDirectoryName(exePath);
-        if (string.IsNullOrEmpty(dir)) return false;
-        var models = Path.Combine(dir, "models");
-        if (!Directory.Exists(models)) return false;
-
-        // A custom Real-ESRGAN build may contain a subset of the models, so
-        // only the model in use is required for the preflight check.
-        foreach (var file in RequiredModelFilesFor(model, scale))
-        {
-            var path = Path.Combine(models, file);
-            if (!File.Exists(path) || new FileInfo(path).Length == 0)
-                return false;
-        }
-
-        return true;
-    }
-
-    public static bool IsRealEsrganAvailable(bool deep = false)
-        => VerifyRealEsrgan(deep).Ok;
+    /// <summary>Quick availability of every upscaler model (Этап 2).</summary>
+    public static bool IsOnnxAvailable(bool deep = false)
+        => VerifyOnnx(deep).Ok;
 
     public static bool IsClipModelAvailable(bool deep = false) => VerifyClip(deep).Ok;
 
@@ -139,32 +81,6 @@ public static class AiAssetsService
 
     private static AssetMessage Bad(string key, params (string Key, object? Value)[] args)
         => new(false, key, args);
-
-    /// <summary>
-    /// Pinned-checksum line for a downloaded archive, including its source
-    /// URL so the user can see where the file came from (SEC-01).
-    /// Hashing is skipped when <paramref name="deep"/> is false because the
-    /// availability helpers run on every status refresh.
-    /// </summary>
-    private static AssetMessage CheckArchive(string fileName, string url, bool deep, VerifyCounter counter)
-    {
-        var expected = AssetIntegrity.ExpectedFor(fileName);
-        var path = Path.Combine(RealEsrganDir, fileName);
-
-        if (!File.Exists(path) || !deep)
-        {
-            // Not downloaded yet, or a quick pass — nothing to hash, but show
-            // where the file comes from and which checksum is pinned.
-            return Ok("assets.check.source_pinned", ("name", fileName),
-                ("source", url), ("hash", expected ?? "?"));
-        }
-
-        counter.Step();
-        if (AssetIntegrity.Verify(path, fileName, out _, out _))
-            return Ok("assets.check.hash_ok", ("name", fileName), ("hash", expected ?? "?"));
-
-        return Bad("assets.check.hash_bad", ("name", fileName), ("hash", expected ?? "?"));
-    }
 
     /// <summary>
     /// Counts hashed files so the UI can show progress and cancel a deep
@@ -190,133 +106,54 @@ public static class AiAssetsService
         }
     }
 
+    public static (bool Ok, List<AssetMessage> Messages) VerifyOnnx(bool deep = true)
+        => VerifyOnnxCore(deep, new VerifyCounter(null, default));
+
     /// <summary>
-    /// Hash a file that ships inside a pinned archive (SEC-04). Called only
-    /// in deep mode so the quick status pass stays cheap.
+    /// The upscaler's models (Этап 2): existence + size, then the pinned
+    /// hash on a deep pass — the same shape as the CLIP check, because
+    /// they are downloaded and repaired the same way.
     /// </summary>
-    private static AssetMessage? CheckExtractedFile(
-        string path, string fileName, VerifyCounter counter)
-    {
-        if (AssetIntegrity.ExpectedFor(fileName) is null) return null; // unknown: skip
-        counter.Step();
-        return AssetIntegrity.Verify(path, fileName, out _, out _)
-            ? Ok("assets.check.hash_ok", ("name", Path.GetFileName(path)),
-                ("hash", AssetIntegrity.ExpectedFor(fileName) ?? "?"))
-            : Bad("assets.check.hash_bad", ("name", Path.GetFileName(path)),
-                ("hash", AssetIntegrity.ExpectedFor(fileName) ?? "?"));
-    }
-
-    public static (bool Ok, List<AssetMessage> Messages) VerifyRealEsrgan(bool deep = true)
-        => VerifyRealEsrganCore(deep, null, new VerifyCounter(null, default), null, 4);
-
-    internal static (bool Ok, List<AssetMessage> Messages) VerifyRealEsrganCore(
-        bool deep, string? exePath, VerifyCounter counter, string? model, int scale)
+    internal static (bool Ok, List<AssetMessage> Messages) VerifyOnnxCore(bool deep, VerifyCounter counter)
     {
         var messages = new List<AssetMessage>();
         var ok = true;
+        if (!Directory.Exists(OnnxModelDir))
+            return (false, new List<AssetMessage> { Bad("assets.check.onnx_missing", ("path", OnnxModelDir)) });
 
-        var isDefaultExe = string.IsNullOrWhiteSpace(exePath) ||
-            string.Equals(Path.GetFullPath(exePath), Path.GetFullPath(RealEsrganExe),
-                StringComparison.OrdinalIgnoreCase);
-
-        if (isDefaultExe)
+        foreach (var (name, expectedSize, url) in OnnxFiles)
         {
-            messages.Add(CheckArchive(RuntimeAsset, RuntimeUrl, deep, counter));
-            messages.Add(CheckArchive(ModelsAsset, ModelsUrl, deep, counter));
-        }
-        else
-        {
-            // AI-02: a custom executable lives outside our install folder, so
-            // report its path instead of the default archives. AI-03: never
-            // compare a custom build against the pinned default hashes.
-            messages.Add(Ok("assets.check.custom_exe", ("path", exePath)));
-            messages.Add(Ok("assets.check.custom_not_pinned"));
-        }
-        if (messages.Any(m => !m.Ok)) ok = false;
-
-        var exe = string.IsNullOrWhiteSpace(exePath) ? RealEsrganExe : exePath.Trim();
-        if (!File.Exists(exe) || new FileInfo(exe).Length == 0)
-        {
-            ok = false;
-            messages.Add(Bad("assets.check.realesrgan_exe_missing", ("path", exe)));
-        }
-        else
-        {
-            messages.Add(Ok("assets.check.realesrgan_exe_ok", ("path", exe)));
-            if (deep && isDefaultExe)
-            {
-                // SEC-04: hash the extracted binary — but only for our own
-                // installation; a custom build legitimately differs.
-                var check = CheckExtractedFile(exe, Path.GetFileName(exe), counter);
-                if (check is { } msg)
-                {
-                    if (!msg.Ok) ok = false;
-                    messages.Add(msg);
-                }
-            }
-        }
-
-        var exeDir = Path.GetDirectoryName(exe);
-        var modelsDir = string.IsNullOrEmpty(exeDir) ? null : Path.Combine(exeDir, "models");
-        if (modelsDir is null || !Directory.Exists(modelsDir))
-        {
-            ok = false;
-            messages.Add(Bad("assets.check.realesrgan_models_missing", ("path", modelsDir ?? exe)));
-        }
-        else if (isDefaultExe)
-        {
-            foreach (var file in RequiredModelFiles)
-            {
-                var path = Path.Combine(modelsDir, file);
-                if (!File.Exists(path) || new FileInfo(path).Length == 0)
-                {
-                    ok = false;
-                    messages.Add(Bad("assets.check.realesrgan_model_missing", ("path", path)));
-                    continue;
-                }
-
-                if (deep)
-                {
-                    // SEC-04: the archive may be intact while the extracted
-                    // model was replaced afterwards.
-                    var check = CheckExtractedFile(path, file, counter);
-                    if (check is { } msg)
-                    {
-                        if (!msg.Ok) ok = false;
-                        messages.Add(msg);
-                    }
-                }
-            }
-            if (ok) messages.Add(Ok("assets.check.realesrgan_models_ok"));
-        }
-        else
-        {
-            // AI-03: a custom build may ship a subset; require only the model
-            // the user actually selected (or any model when unspecified).
-            var required = model is null
-                ? Array.Empty<string>()
-                : RequiredModelFilesFor(model, scale);
-
-            foreach (var file in required)
-            {
-                var path = Path.Combine(modelsDir, file);
-                if (!File.Exists(path) || new FileInfo(path).Length == 0)
-                {
-                    ok = false;
-                    messages.Add(Bad("assets.check.realesrgan_model_missing", ("path", path)));
-                }
-            }
-
-            if (required.Length == 0 &&
-                !Directory.EnumerateFiles(modelsDir, "*.bin", SearchOption.TopDirectoryOnly).Any())
+            var path = Path.Combine(OnnxModelDir, name);
+            if (!File.Exists(path) || new FileInfo(path).Length < (long)(expectedSize * 0.8))
             {
                 ok = false;
-                messages.Add(Bad("assets.check.realesrgan_models_missing", ("path", modelsDir)));
+                messages.Add(Bad("assets.check.onnx_file_missing", ("path", path)));
+                continue;
             }
 
-            if (ok) messages.Add(Ok("assets.check.realesrgan_models_ok"));
-        }
+            if (!deep)
+            {
+                // Quick pass: no hashing happened, so do not claim a match.
+                messages.Add(Ok("assets.check.source_pinned",
+                    ("name", name), ("source", url),
+                    ("hash", AssetIntegrity.ExpectedFor(name) ?? "?")));
+                continue;
+            }
 
+            counter.Step();
+            if (AssetIntegrity.Verify(path, name, out _, out _))
+            {
+                messages.Add(Ok("assets.check.hash_ok", ("name", name),
+                    ("hash", AssetIntegrity.ExpectedFor(name) ?? "?")));
+            }
+            else
+            {
+                ok = false;
+                messages.Add(Bad("assets.check.hash_bad", ("name", name),
+                    ("hash", AssetIntegrity.ExpectedFor(name) ?? "?")));
+            }
+        }
+        if (ok) messages.Add(Ok("assets.check.onnx_ok"));
         return (ok, messages);
     }
 
@@ -370,27 +207,22 @@ public static class AiAssetsService
     /// Full verification (deep hashes by default). Runs off the UI thread —
     /// see <paramref name="progress"/> for per-file progress and
     /// <paramref name="token"/> for cancellation (PERF-06).
-    /// <paramref name="exePath"/> lets the panel verify a custom executable
-    /// instead of the bundled default one (AI-02).
     /// </summary>
     public static (bool Ok, List<AssetMessage> Messages) VerifyAll(
-        string? exePath = null,
         bool deep = true,
         IProgress<AssetProgress>? progress = null,
-        CancellationToken token = default,
-        string? model = null,
-        int scale = 4)
+        CancellationToken token = default)
     {
         var counter = new VerifyCounter(progress, token);
         token.ThrowIfCancellationRequested();
-        var real = VerifyRealEsrganCore(deep, exePath, counter, model, scale);
+        var onnx = VerifyOnnxCore(deep, counter);
         token.ThrowIfCancellationRequested();
         var clip = VerifyClipCore(deep, counter);
         token.ThrowIfCancellationRequested();
         var messages = new List<AssetMessage>();
-        messages.AddRange(real.Messages);
+        messages.AddRange(onnx.Messages);
         messages.AddRange(clip.Messages);
-        return (real.Ok && clip.Ok, messages);
+        return (onnx.Ok && clip.Ok, messages);
     }
 
     private static string FormatReport(IEnumerable<AssetMessage> messages)
@@ -408,54 +240,23 @@ public static class AiAssetsService
             messages.Where(m => m.Key != "assets.check.hash_ok").Select(m => m.ToString()));
 
     /// <summary>
-    /// Deep-checks the installed (pinned) binaries and drops the corrupt
-    /// ones so a following download rebuilds them (SEC-07). The style
-    /// analyzer belongs to the style-analysis scope only: with
-    /// <paramref name="includeStyleAnalysis"/> false its file is never even
-    /// inspected, so an AI-upscale-only download cannot delete it (SEC-08).
+    /// SEC-07: deep-checks the installed (pinned) ONNX models and drops the
+    /// corrupt ones so a following download rebuilds them. The style
+    /// analyzer is built into the app (ClipStyleAnalyzer) — there is no
+    /// external helper to repair, and a style-only repair never touches the
+    /// upscaler models (SEC-08).
     /// </summary>
     /// <param name="realRemoved">
-    /// Corrupt Real-ESRGAN files (exe + models) removed — the only count that
-    /// may force a runtime re-download.
+    /// Corrupt ONNX model files removed — the count that forces a
+    /// re-download.
     /// </param>
     /// <returns>How many files were removed in total.</returns>
-    internal static int PreparePinnedInstall(bool includeStyleAnalysis, out int realRemoved)
-        => PreparePinnedInstall(includeStyleAnalysis, out realRemoved, out _, out _);
-
-    /// <summary>
-    /// SEC-09: additionally drops corrupt *archives* (runtime, models and —
-    /// inside the style scope — the style analyzer zip). A damaged archive
-    /// makes deep Verify fail forever even when every extracted file is
-    /// intact, so it is tracked in its own counters: a broken zip must
-    /// trigger its own re-download, and a style problem must never start the
-    /// runtime download (SEC-08) or vice versa.
-    /// </summary>
-    /// <param name="runtimeArchiveRemoved">Corrupt runtime/models zips removed.</param>
-    /// <param name="styleArchiveRemoved">Corrupt style-analyzer zip removed (0 without style scope).</param>
-    internal static int PreparePinnedInstall(
-        bool includeStyleAnalysis,
-        out int realRemoved,
-        out int runtimeArchiveRemoved,
-        out int styleArchiveRemoved)
+    internal static int PreparePinnedInstall(out int realRemoved)
     {
         realRemoved = 0;
-        runtimeArchiveRemoved = 0;
-        styleArchiveRemoved = 0;
-
-        realRemoved += DropIfCorrupt(RealEsrganExe);
-        foreach (var name in RequiredModelFiles)
-            realRemoved += DropIfCorrupt(Path.Combine(RealEsrganDir, "models", name));
-
-        // SEC-09: the archives are pinned too — a hash mismatch means the zip
-        // on disk is damaged and must be fetched again.
-        runtimeArchiveRemoved += DropIfCorrupt(Path.Combine(RealEsrganDir, RuntimeAsset));
-        runtimeArchiveRemoved += DropIfCorrupt(Path.Combine(RealEsrganDir, ModelsAsset));
-
-        var removed = realRemoved + runtimeArchiveRemoved;
-        // The style analyzer is built into the app now (ClipStyleAnalyzer):
-        // there is no external helper to repair - keep the out-var contract.
-        styleArchiveRemoved = 0;
-        return removed;
+        foreach (var (name, _, _) in OnnxFiles)
+            realRemoved += DropIfCorrupt(Path.Combine(OnnxModelDir, name));
+        return realRemoved;
     }
 
     private static int DropIfCorrupt(string path)
@@ -486,7 +287,7 @@ public static class AiAssetsService
     /// Downloads missing/repairable assets and reports how many corrupt
     /// files were replaced. Unlike the status checks, an explicit download
     /// performs the deep verification so a size-valid but corrupted
-    /// exe/model/CLIP is replaced instead of being skipped (SEC-07).
+    /// model/CLIP is replaced instead of being skipped (SEC-07).
     /// </summary>
     public static async Task<int> DownloadMissingAsync(
         bool includeStyleAnalysis,
@@ -495,19 +296,14 @@ public static class AiAssetsService
     {
         var repaired = 0;
 
-        // SEC-07: hash the installed pinned files and drop corrupt ones so
+        // SEC-07: hash the installed pinned models and drop corrupt ones so
         // the shallow availability check below reports "missing".
         // SEC-08: scope matters — with style analysis off the style analyzer
         // is not touched at all, and a style-only repair must not trigger the
-        // ~120 MB runtime re-download.
-        // SEC-09: corrupt archives are counted separately — a damaged zip is
-        // re-fetched even when the extracted files are fine (deep Verify
-        // would stay red forever), and a broken style zip never starts the
-        // runtime download.
-        repaired += PreparePinnedInstall(includeStyleAnalysis, out var realRemoved,
-            out var runtimeArchiveRemoved, out var styleArchiveRemoved);
-        if (realRemoved > 0 || runtimeArchiveRemoved > 0 || !IsRealEsrganAvailable())
-            await DownloadRealEsrganAsync(progress, token);
+        // ~87 MB ONNX model re-download.
+        repaired += PreparePinnedInstall(out var realRemoved);
+        if (realRemoved > 0 || !IsOnnxAvailable())
+            repaired += await DownloadOnnxAsync(progress, token);
 
         if (includeStyleAnalysis)
         {
@@ -521,62 +317,61 @@ public static class AiAssetsService
         return repaired;
     }
 
-    public static async Task DownloadRealEsrganAsync(IProgress<AssetProgress>? progress, CancellationToken token)
+    public static async Task<int> DownloadOnnxAsync(IProgress<AssetProgress>? progress, CancellationToken token)
     {
-        Directory.CreateDirectory(RealEsrganDir);
-        var runtimeArchive = Path.Combine(RealEsrganDir, RuntimeAsset);
-        var modelsArchive = Path.Combine(RealEsrganDir, ModelsAsset);
+        var repaired = 0;
+        Directory.CreateDirectory(OnnxModelDir);
+        var total = OnnxDownloadSize;
+        long completedBefore = 0;
 
-        // SEC-09: fetch only the archives that are actually missing or
-        // damaged — a repair that only replaced the exe must not pull the
-        // whole bundle again.
-        await DownloadArchiveIfBrokenAsync(RuntimeUrl, runtimeArchive, RuntimeAsset, "realesrgan", progress, token);
-        await DownloadArchiveIfBrokenAsync(ModelsUrl, modelsArchive, ModelsAsset, "realesrgan", progress, token);
-        AssetIntegrity.EnsureVerified(runtimeArchive, RuntimeAsset);
-        AssetIntegrity.EnsureVerified(modelsArchive, ModelsAsset);
-        VerifyZipArchive(runtimeArchive);
-        VerifyZipArchive(modelsArchive);
-
-        var tempDir = Path.Combine(Path.GetTempPath(), "walllift_realesrgan_" + Guid.NewGuid().ToString("N"));
-        try
+        foreach (var (name, expectedSize, url) in OnnxFiles)
         {
-            var runtimeDir = Path.Combine(tempDir, "runtime");
-            var modelsDir = Path.Combine(tempDir, "models");
-            Directory.CreateDirectory(runtimeDir);
-            Directory.CreateDirectory(modelsDir);
-            ExtractZipSafe(runtimeArchive, runtimeDir);
-            ExtractZipSafe(modelsArchive, modelsDir);
+            token.ThrowIfCancellationRequested();
+            var target = Path.Combine(OnnxModelDir, name);
+            if (File.Exists(target) && new FileInfo(target).Length >= (long)(expectedSize * 0.8))
+            {
+                // SEC-04: hash even an existing file. SEC-06: a mismatch must
+                // not abort the download — the corrupt copy is dropped and a
+                // fresh one is fetched below.
+                if (PreparePinnedFile(target, name, "assets.error.onnx_incomplete") == PinnedFileState.Ok)
+                {
+                    completedBefore += new FileInfo(target).Length;
+                    continue;
+                }
 
-            var exe = Directory.EnumerateFiles(runtimeDir, "realesrgan-ncnn-vulkan.exe", SearchOption.AllDirectories)
-                .FirstOrDefault();
-            if (exe is null)
-                throw new UserMessageException("assets.error.exe_not_in_archive");
+                repaired++;
+            }
 
-            CopyDirectoryContents(Path.GetDirectoryName(exe)!, RealEsrganDir);
+            var fileName = name;
+            var fileExpected = expectedSize;
+            var before = completedBefore;
+            await DownloadFileAsync(
+                url,
+                target,
+                fileExpected,
+                "onnx",
+                new Progress<AssetProgress>(p =>
+                {
+                    var fileTotal = p.Total > 0 ? p.Total : fileExpected;
+                    progress?.Report(new AssetProgress(before + p.Done, Math.Max(total, before + fileTotal), "onnx"));
+                }),
+                token);
 
-            var sourceModels = Directory.EnumerateDirectories(modelsDir, "models", SearchOption.AllDirectories)
-                .FirstOrDefault();
-            if (sourceModels is null)
-                throw new UserMessageException("assets.error.models_not_in_archive");
-
-            var destinationModels = Path.Combine(RealEsrganDir, "models");
-            if (Directory.Exists(destinationModels))
-                Directory.Delete(destinationModels, true);
-            CopyDirectory(sourceModels, destinationModels);
-
-            var verification = VerifyRealEsrgan(deep: false);
-            if (!verification.Ok)
-                throw new UserMessageException("assets.error.verify_failed",
-                    ("report", FormatReport(verification.Messages)));
+            if (!File.Exists(target) || new FileInfo(target).Length < (long)(expectedSize * 0.8))
+                throw new UserMessageException("assets.error.onnx_incomplete", ("name", fileName));
+            AssetIntegrity.EnsureVerified(target, fileName);
+            completedBefore += new FileInfo(target).Length;
         }
-        finally
-        {
-            TryDeleteDirectory(tempDir);
-        }
+
+        var verification = VerifyOnnx(deep: false);
+        if (!verification.Ok)
+            throw new UserMessageException("assets.error.verify_failed",
+                ("report", FormatReport(verification.Messages)));
+        return repaired;
     }
 
-    /// <summary>Outcome of preparing an already-present CLIP file (SEC-06).</summary>
-    internal enum ClipFileState
+    /// <summary>Outcome of preparing an already-present pinned model file (SEC-06).</summary>
+    internal enum PinnedFileState
     {
         /// <summary>No file on disk.</summary>
         Missing,
@@ -589,29 +384,33 @@ public static class AiAssetsService
     }
 
     /// <summary>
-    /// Validates an existing CLIP file; on a hash mismatch the corrupt file
-    /// is deleted so <see cref="DownloadClipAsync"/> fetches a fresh copy
-    /// instead of failing forever (SEC-06).
+    /// Validates an existing pinned model file; on a hash mismatch the
+    /// corrupt file is deleted so the download fetches a fresh copy instead
+    /// of failing forever (SEC-06).
     /// </summary>
-    internal static ClipFileState PrepareClipFile(string path, string name)
+    /// <param name="lockedErrorKey">
+    /// Message key for a file that cannot be deleted (CLIP vs upscaler
+    /// wording differs — LOC-09).
+    /// </param>
+    internal static PinnedFileState PreparePinnedFile(string path, string name, string lockedErrorKey)
     {
-        if (!File.Exists(path)) return ClipFileState.Missing;
+        if (!File.Exists(path)) return PinnedFileState.Missing;
 
         var expected = AssetIntegrity.ExpectedFor(name);
-        if (expected is null) return ClipFileState.Unknown;
+        if (expected is null) return PinnedFileState.Unknown;
 
         if (AssetIntegrity.Verify(path, name, out _, out _))
-            return ClipFileState.Ok;
+            return PinnedFileState.Ok;
 
-        LogService.Warning("Removing corrupt CLIP file for re-download: " + path);
+        LogService.Warning("Removing corrupt model file for re-download: " + path);
         try
         {
             File.Delete(path);
-            return ClipFileState.Removed;
+            return PinnedFileState.Removed;
         }
         catch (Exception ex)
         {
-            throw new UserMessageException("assets.error.clip_incomplete",
+            throw new UserMessageException(lockedErrorKey,
                 new IOException($"Cannot delete the corrupt file {path}", ex),
                 ("name", name));
         }
@@ -633,7 +432,7 @@ public static class AiAssetsService
                 // SEC-04: hash even an existing file. SEC-06: a mismatch must
                 // not abort the download — the corrupt copy is dropped and a
                 // fresh one is fetched below.
-                if (PrepareClipFile(target, name) == ClipFileState.Ok)
+                if (PreparePinnedFile(target, name, "assets.error.clip_incomplete") == PinnedFileState.Ok)
                 {
                     completedBefore += new FileInfo(target).Length;
                     continue;
@@ -698,22 +497,6 @@ public static class AiAssetsService
     };
 
     internal const int DownloadAttempts = 3;
-
-    /// <summary>Downloads a pinned archive only when it is missing or fails its hash (SEC-09).</summary>
-    private static async Task DownloadArchiveIfBrokenAsync(
-        string url, string path, string name, string stage,
-        IProgress<AssetProgress>? progress, CancellationToken token)
-    {
-        if (File.Exists(path) && AssetIntegrity.Verify(path, name, out _, out _))
-        {
-            LogService.Info($"Asset archive {name} is intact; download skipped");
-            return;
-        }
-
-        // REL-36: no size is published for these archives, so only the
-        // Content-Length the server declares can bound the copy.
-        await DownloadFileAsync(url, path, 0, stage, progress, token);
-    }
 
     private static async Task DownloadFileAsync(
         string url,
@@ -802,85 +585,6 @@ public static class AiAssetsService
         finally
         {
             try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
-        }
-    }
-
-    private static void VerifyZipArchive(string path)
-    {
-        if (!File.Exists(path))
-            throw new UserMessageException("assets.error.archive_missing", ("path", path));
-        if (new FileInfo(path).Length <= 0)
-            throw new UserMessageException("assets.error.archive_empty", ("path", path));
-        try
-        {
-            using var archive = ZipFile.OpenRead(path);
-            foreach (var entry in archive.Entries)
-            {
-                // SEC-11: actually *read* the entry to the end — .NET checks
-                // the CRC only when the stream is fully consumed, so merely
-                // opening it (the old code) never detected a damaged payload.
-                using var stream = entry.Open();
-                stream.CopyTo(Stream.Null);
-            }
-        }
-        catch (InvalidDataException ex)
-        {
-            throw new UserMessageException("assets.error.archive_corrupt", ex, ("path", path));
-        }
-    }
-
-    private static void ExtractZipSafe(string zipPath, string destinationDir)
-    {
-        Directory.CreateDirectory(destinationDir);
-        var root = Path.GetFullPath(destinationDir);
-        if (!root.EndsWith(Path.DirectorySeparatorChar))
-            root += Path.DirectorySeparatorChar;
-
-        using var archive = ZipFile.OpenRead(zipPath);
-        foreach (var entry in archive.Entries)
-        {
-            var destination = Path.GetFullPath(Path.Combine(destinationDir, entry.FullName));
-            if (!destination.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                throw new UserMessageException("assets.error.archive_unsafe", ("name", entry.FullName));
-
-            if (string.IsNullOrEmpty(entry.Name))
-            {
-                Directory.CreateDirectory(destination);
-                continue;
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            entry.ExtractToFile(destination, true);
-        }
-    }
-
-    private static void CopyDirectoryContents(string sourceDir, string destinationDir)
-    {
-        Directory.CreateDirectory(destinationDir);
-        foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.TopDirectoryOnly))
-        {
-            var destination = Path.Combine(destinationDir, Path.GetFileName(file));
-            File.Copy(file, destination, true);
-        }
-
-        foreach (var dir in Directory.EnumerateDirectories(sourceDir, "*", SearchOption.TopDirectoryOnly))
-        {
-            var destination = Path.Combine(destinationDir, Path.GetFileName(dir));
-            if (Directory.Exists(destination))
-                Directory.Delete(destination, true);
-            CopyDirectory(dir, destination);
-        }
-    }
-
-    private static void CopyDirectory(string sourceDir, string destinationDir)
-    {
-        Directory.CreateDirectory(destinationDir);
-        foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
-        {
-            var relative = Path.GetRelativePath(sourceDir, file);
-            var destination = Path.Combine(destinationDir, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Copy(file, destination, true);
         }
     }
 

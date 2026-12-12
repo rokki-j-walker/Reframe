@@ -130,9 +130,7 @@ public static class SettingsStorage
             AiScale = GetInt(root, "ai_scale", 4),
             AiGpuId = GetInt(root, "ai_gpu_id", 0),
             AiTileSize = GetInt(root, "ai_tile_size", 128),
-            AiThreadConfig = GetString(root, "ai_thread_config", "1:1:1"),
             AiCooldownSeconds = GetDouble(root, "ai_cooldown_seconds", 0.5),
-            AiExePath = GetString(root, "ai_exe_path", ""),
             AppearanceMode = GetString(root, "appearance_mode", "System"),
             SourceMode = GetString(root, "source_mode", "folder"),
             SizePresetId = GetString(root, "size_preset_id", "wfhd"),
@@ -331,10 +329,8 @@ public static class SettingsStorage
                 root["ai_scale"] = s.AiScale;
                 root["ai_gpu_id"] = s.AiGpuId;
                 root["ai_tile_size"] = s.AiTileSize;
-                root["ai_thread_config"] = s.AiThreadConfig;
-                root["ai_cooldown_seconds"] = s.AiCooldownSeconds;
-                root["ai_exe_path"] = s.AiExePath;
-            }
+                    root["ai_cooldown_seconds"] = s.AiCooldownSeconds;
+                }
 
             // Keep an explicitly chosen per-run output base out of the file.
             root.Remove("output_base_dir");
