@@ -34,7 +34,7 @@ Release-конфигурации) — новый warning валит CI, в Debug
 - `MainWindow` — настройки, адаптивная компоновка, встроенная панель ИИ.
 - `ProgressWindow` — прогресс, списки, пауза/отмена, компактный режим.
 - `AiSettingsWindow` — обёртка `AiSettingsPanel` для маленького окна.
-- `UpdateWindow` — проверка, SHA256, Authenticode, загрузка.
+- `UpdateWindow` — загрузка и проверка SHA256, запуск установщика.
 - `DesignWindow` — тема.
 - `Views/AiSettingsPanel` — общая панель ИИ.
 - `Views/MessageDialogWindow` + `AppDialog` — единые диалоги.
@@ -61,7 +61,7 @@ Release-конфигурации) — новый warning валит CI, в Debug
 
 ## Обновления
 
-`UpdateChecker` читает GitHub latest, сравнивает версии (SemVer-подобно: core — численно, prerelease — dot-идентификаторы; **числовой хвост** `beta10` > `beta2` — осознанное отклонение от SemVer §11, см. UPD-03), скачивает потоком. `UpdateWindow` проверяет SHA256 (если указан в release notes) и Authenticode через WinVerifyTrust. Неподписанный установщик требует подтверждения.
+`UpdateChecker` читает GitHub latest, сравнивает версии (SemVer-подобно: core — численно, prerelease — dot-идентификаторы; **числовой хвост** `beta10` > `beta2` — осознанное отклонение от SemVer §11, см. UPD-03), скачивает потоком. `UpdateWindow` проверяет SHA256 (обязателен: digest релиза → `SHA256SUMS.txt` → release notes); код-подпись не используется — хэш есть единственная проверка целостности.
 
 ## Тесты
 

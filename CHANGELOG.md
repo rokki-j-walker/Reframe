@@ -12,6 +12,20 @@ All notable changes to WallLift are documented here.
 
 ## [Unreleased]
 
+### Без код-подписи: только SHA256 (решение 2026-12-12)
+
+- У проекта **нет сертификатов подписи и не будет** — обновление
+  принимается исключительно по совпадению SHA256 (цепочка: digest релиза →
+  `SHA256SUMS.txt` → release notes, `UPD-04`).
+- Из кода удалены: `AuthenticodeService`, пин `ExpectedPublisherThumbprint`
+  и `IsTrustedPublisher` (SEC-02/03/05/13/14/17), проверка подписи в
+  `UpdateWindow`; `UpdateChecker.ValidateInstaller` теперь сверяет только
+  хэш. Удалены подписывающие шаги CI (`WALLLIFT_CERT_*`) и их тесты.
+- Локализация: −6 ключей (`update.signed_by`, `update.revocation_*`,
+  `update.reject.unsigned|publisher|thumbprint`); `docs/release-checklist.md`
+  вместо трёх шагов про подпись содержит один — про обязательность
+  `SHA256SUMS.txt` у релиза.
+
 ### Встроенный апскейлер (Этап 2: ONNX + DirectML)
 
 - **Апскейл выполняется внутри приложения**: внешняя программа

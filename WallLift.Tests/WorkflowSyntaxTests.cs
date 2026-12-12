@@ -89,43 +89,7 @@ public class WorkflowSyntaxTests
         Assert.True(File.ReadAllLines(Workflow).Length > 50, "workflow looks truncated");
     }
 
-    // ---- BLD-21: signing hygiene + pinned Inno Setup ----
-
-    [Fact]
-    public void SigningCertificateIsRemovedEvenWhenSigningThrows()
-    {
-        var text = File.ReadAllText(Workflow);
-
-        // Scope to the signing step: the file has other `finally` blocks
-        // (e.g. Pop-Location in "Build installer") that would mask it.
-        var start = text.IndexOf("id: sign", StringComparison.Ordinal);
-        Assert.True(start >= 0, "the signing step is missing");
-        var end = text.IndexOf("- name: Verify signature", start, StringComparison.Ordinal);
-        Assert.True(end > start, "the step after signing was not found");
-        var signing = text[start..end];
-
-        Assert.Contains("try {", signing);
-
-        var finallyIndex = signing.IndexOf("finally {", StringComparison.Ordinal);
-        Assert.True(finallyIndex > 0,
-            "BLD-21: the signing step has no finally — a throw would leave the PFX behind");
-
-        var remove = signing.IndexOf("Remove-Item $certPath", finallyIndex, StringComparison.Ordinal);
-        Assert.True(remove > finallyIndex,
-            "BLD-21: Remove-Item $certPath must sit inside the finally block");
-
-        // Exactly one cleanup, and it is the one in finally.
-        Assert.Equal(1, signing.Split("Remove-Item $certPath").Length - 1);
-    }
-
-    [Fact]
-    public void SigningNeverMarksTheKeyExportable()
-    {
-        // Set-AuthenticodeSignature uses the key in place; an exportable
-        // private key is a bigger blast radius for no benefit. (The comment
-        // mentions the flag, so match the actual usage.)
-        Assert.DoesNotContain("X509KeyStorageFlags]::Exportable", File.ReadAllText(Workflow));
-    }
+    // ---- pinned Inno Setup ----
 
     [Fact]
     public void InstallerIsInstalledFromAHashPinnedPackageNotFromChoco()

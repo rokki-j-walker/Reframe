@@ -13,12 +13,6 @@ public partial class UpdateWindow : Window
     private UpdateInfo? _update;
     private string? _installerPath;
     private string? _downloadedHash;
-    private bool _signatureOk = true;
-    private string _signatureSubject = "";
-    private string _signatureError = "";
-    private string _signatureThumbprint = "";
-    private bool _revocationOffline;
-    private bool _revocationNotConfigured;
     private bool _downloading;
 
     public UpdateWindow()
@@ -122,17 +116,10 @@ public partial class UpdateWindow : Window
 
             _downloadedHash = UpdateChecker.ComputeSha256(destination);
 
-            var signature = AuthenticodeService.Verify(destination);
-            _signatureOk = signature.Ok;
-            _signatureSubject = signature.Subject;
-            _signatureError = signature.Error;
-            _revocationOffline = signature.RevocationOffline;
-            _revocationNotConfigured = signature.RevocationNotConfigured;
-            _signatureThumbprint = signature.Thumbprint;
-
+            // No code signing (decision 2026-12-12): the SHA256 pinned by
+            // the release is the whole integrity check.
             var verdict = UpdateChecker.ValidateInstaller(
-                _update.ExpectedSha256, _downloadedHash, _signatureOk, _signatureSubject,
-                _signatureThumbprint);
+                _update.ExpectedSha256, _downloadedHash);
 
             if (!verdict.Ok)
             {
@@ -140,8 +127,7 @@ public partial class UpdateWindow : Window
                 try { File.Delete(destination); } catch { }
                 _installerPath = null;
                 LogService.Warning($"Update {_update.Version} rejected: {verdict.Key} " +
-                                   $"(hash={_downloadedHash}, expected={_update.ExpectedSha256 ?? "none"}, " +
-                                   $"signed={_signatureOk}, subject={_signatureSubject})");
+                                   $"(hash={_downloadedHash}, expected={_update.ExpectedSha256 ?? "none"})");
                 StatusText.Text = LocalizationService.T("update.rejected");
                 ErrorText.Text = LocalizationService.T(verdict.Key);
                 ErrorText.ToolTip = LocalizationService.T("update.hash_details",
@@ -155,21 +141,6 @@ public partial class UpdateWindow : Window
             _installerPath = destination;
             StatusText.Text = LocalizationService.T("update.downloaded");
             ProgressText.Text = LocalizationService.T("update.hash_ok", ("hash", _downloadedHash));
-            ErrorText.Text = LocalizationService.T("update.signed_by", ("subject", _signatureSubject));
-            if (_revocationOffline)
-            {
-                // SEC-05: the revocation server was unreachable — the user
-                // still has to confirm the launch below, now with a reason.
-                ErrorText.Text += "\n" + LocalizationService.T("update.revocation_offline");
-                ErrorText.ToolTip = _signatureError;
-            }
-            if (_revocationNotConfigured)
-            {
-                // SEC-13: a certificate without revocation endpoints gets its
-                // own explicit notice instead of the "offline" wording.
-                ErrorText.Text += "\n" + LocalizationService.T("update.revocation_not_configured");
-                ErrorText.ToolTip = _signatureError;
-            }
 
             LaunchButton.Visibility = Visibility.Visible;
             DownloadButton.Visibility = Visibility.Collapsed;
@@ -209,8 +180,7 @@ public partial class UpdateWindow : Window
         {
             var current = UpdateChecker.ComputeSha256(_installerPath);
             var recheck = UpdateChecker.ValidateInstaller(
-                _update?.ExpectedSha256, current, _signatureOk, _signatureSubject,
-                _signatureThumbprint);
+                _update?.ExpectedSha256, current);
             if (!recheck.Ok)
             {
                 LogService.Warning(
@@ -239,7 +209,7 @@ public partial class UpdateWindow : Window
     private void Launch_Click(object sender, RoutedEventArgs e)
     {
         // _installerPath is only set after ValidateInstaller passed, so the
-        // hash and publisher are already verified (SEC-02).
+        // hash is already verified (SEC-02).
         if (_installerPath is null || !File.Exists(_installerPath)) return;
 
         // SEC-10: the file sat in %TEMP% between download and launch, where
@@ -251,7 +221,7 @@ public partial class UpdateWindow : Window
             LocalizationService.T("update.launch_confirm"),
             LocalizationService.T("settings.update.title"),
             MessageBoxButton.YesNo, MessageBoxImage.Question,
-            LocalizationService.T("update.signed_by", ("subject", _signatureSubject)));
+            LocalizationService.T("update.hash_ok", ("hash", _downloadedHash ?? "")));
         if (answer != MessageBoxResult.Yes) return;
 
         // SEC-15: re-validate again *after* the dialog and immediately before
